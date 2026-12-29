@@ -87,14 +87,17 @@ function roundRectPath(ctx, x, y, w, h, r) {
 
 function drawHalfGauge(ctx, cx, cy, r, fraction, color) {
   fraction = Math.max(0, Math.min(1, fraction));
+  // upper semicircle (dome) from left (PI) over the top to right (2PI).
+  // The previous -PI/2..PI/2 range drew the right-hand semicircle,
+  // which looked like a sideways bracket with the needle at the top.
   ctx.beginPath();
-  ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI / 2);
+  ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
   ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
   ctx.lineWidth = 6;
   ctx.stroke();
-  const endAngle = -Math.PI / 2 + fraction * Math.PI;
+  const endAngle = Math.PI + fraction * Math.PI;
   ctx.beginPath();
-  ctx.arc(cx, cy, r, -Math.PI / 2, endAngle);
+  ctx.arc(cx, cy, r, Math.PI, endAngle);
   ctx.strokeStyle = color;
   ctx.lineWidth = 6;
   ctx.stroke();
@@ -124,7 +127,7 @@ export function renderCockpit(ctx, cockpit) {
   ctx.font = "16px system-ui, sans-serif";
   ctx.fillText("cockpit", 24, bandY + 30);
 
-  const gaugeY = bandY + bandH / 2 + 8;
+  const gaugeY = bandY + Math.min(88, bandH * 0.46);
   const speedX = Math.max(110, w / 2 - 130);
   const rpmX = speedX + 120;
   const brakeX = rpmX + 110;
@@ -139,9 +142,22 @@ export function renderCockpit(ctx, cockpit) {
   ctx.fillStyle = cockpit.brakePressed ? "rgba(255, 80, 80, 0.9)" : "rgba(255, 255, 255, 0.15)";
   ctx.fill();
 
+  // value labels under the gauges/lamp (previously unlabelled arcs)
+  ctx.textAlign = "center";
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.fillStyle = "#eaf1ff";
+  ctx.fillText(Math.round(cockpit.speed) + " km/h", speedX, gaugeY + 20);
+  ctx.fillText(Math.round(cockpit.rpm) + " rpm", rpmX, gaugeY + 20);
+  ctx.fillStyle = "rgba(234, 241, 255, 0.75)";
+  ctx.fillText("brake", brakeX, gaugeY + 20);
+  ctx.textAlign = "left";
+
   // fuel bar, under the gauges
   const fuelX = speedX - 44;
-  const fuelY = h - 30;
+  const fuelY = h - 26;
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillStyle = "rgba(234, 241, 255, 0.75)";
+  ctx.fillText("fuel", Math.max(8, fuelX - 36), fuelY + 9);
   roundRectPath(ctx, fuelX, fuelY, 200, 10, 5);
   ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
   ctx.fill();
@@ -152,13 +168,19 @@ export function renderCockpit(ctx, cockpit) {
     ctx.fill();
   }
 
-  // tactile buttons, inside the band on the right
-  const buttonsX = Math.min(w - 130, Math.max(brakeX + 50, w * 0.72));
-  let y = bandY + 44;
+  // tactile buttons as pills, inside the band on the right
+  const buttonsX = Math.min(w - 140, Math.max(brakeX + 50, w * 0.72));
+  let pillY = bandY + 28;
   for (const btn of cockpit.buttons) {
-    ctx.font = "12px system-ui, sans-serif";
+    roundRectPath(ctx, buttonsX, pillY, 124, 22, 11);
+    ctx.fillStyle = btn.pressed ? "rgba(255, 184, 77, 0.45)" : "rgba(255, 255, 255, 0.08)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.font = "11px system-ui, sans-serif";
     ctx.fillStyle = "#eaf1ff";
-    ctx.fillText(btn.label + (btn.pressed ? " (pressed)" : ""), buttonsX, y);
-    y += 20;
+    ctx.fillText(btn.label + (btn.pressed ? " (pressed)" : ""), buttonsX + 10, pillY + 15);
+    pillY += 30;
   }
 }

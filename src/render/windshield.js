@@ -123,8 +123,12 @@ function drawMoon(ctx, w, h) {
 function drawCity(ctx, ws, w, h) {
   const horizon = h * 0.45;
   for (const b of ws.city) {
-    ctx.fillStyle = "rgba(8, 11, 20, 0.95)";
+    // light enough to separate the silhouette from the sky gradient,
+    // otherwise only the lit windows are visible and they float in air
+    ctx.fillStyle = "rgba(17, 24, 42, 0.98)";
     ctx.fillRect(b.x, horizon - b.h, b.w, b.h);
+    ctx.fillStyle = "rgba(190, 210, 245, 0.18)";
+    ctx.fillRect(b.x, horizon - b.h, b.w, 2);
     for (const win of b.windows) {
       const alpha = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(ws.time * 2 + win.phase));
       ctx.fillStyle = "rgba(255, 190, 110, " + alpha.toFixed(2) + ")";
@@ -133,70 +137,92 @@ function drawCity(ctx, ws, w, h) {
   }
 }
 
-function drawRoad(ctx, w, h) {
+// Road geometry in perspective: narrow at the horizon (vanishing
+// point), wide at the bottom of the screen. The previous version used
+// a wide rectangle top (0.2w..0.8w at the horizon) with continuous
+// divider lines from the vanishing point, which rendered as an
+// outlined triangle floating on a black rectangle.
+function roadGeometry(w, h) {
   const horizon = h * 0.45;
   const vpX = w / 2;
-  const leftX = w * 0.2;
-  const rightX = w * 0.8;
+  return {
+    horizon,
+    vpX,
+    topLeft: vpX - w * 0.045,
+    topRight: vpX + w * 0.045,
+    botLeft: w * 0.06,
+    botRight: w * 0.94
+  };
+}
 
-  // road surface first, so the edge/divider strokes drawn afterwards
+function roadPoint(g, h, frac, depth) {
+  const topX = g.topLeft + (g.topRight - g.topLeft) * frac;
+  const botX = g.botLeft + (g.botRight - g.botLeft) * frac;
+  return [topX + (botX - topX) * depth, g.horizon + (h - g.horizon) * depth];
+}
+
+function drawRoad(ctx, w, h) {
+  const g = roadGeometry(w, h);
+  const { horizon } = g;
+
+  // ground below the horizon across the full width, so the sky
+  // gradient does not show through as blue blocks beside the road
+  ctx.fillStyle = "#06080f";
+  ctx.fillRect(0, horizon, w, h - horizon);
+
+  // road surface first, so the edge/dash strokes drawn afterwards
   // are not painted over by the fill
   const grad = ctx.createLinearGradient(0, horizon, 0, h);
-  grad.addColorStop(0, "#0d1119");
-  grad.addColorStop(1, "#05070c");
+  grad.addColorStop(0, "#171f2e");
+  grad.addColorStop(1, "#0a0e16");
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(leftX, horizon);
-  ctx.lineTo(rightX, horizon);
-  ctx.lineTo(rightX, h);
-  ctx.lineTo(leftX, h);
+  ctx.moveTo(g.topLeft, horizon);
+  ctx.lineTo(g.topRight, horizon);
+  ctx.lineTo(g.botRight, h);
+  ctx.lineTo(g.botLeft, h);
   ctx.closePath();
   ctx.fill();
 
-  // perspective frame
+  // road edges converging to the vanishing point
   ctx.lineCap = "butt";
-  ctx.strokeStyle = "#0a0d16";
-  ctx.lineWidth = 9;
+  ctx.strokeStyle = "rgba(170, 195, 230, 0.35)";
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(leftX, horizon);
-  ctx.lineTo(leftX, h);
+  ctx.moveTo(g.topLeft, horizon);
+  ctx.lineTo(g.botLeft, h);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(rightX, horizon);
-  ctx.lineTo(rightX, h);
+  ctx.moveTo(g.topRight, horizon);
+  ctx.lineTo(g.botRight, h);
   ctx.stroke();
 
-  // lane divider lines converging to the vanishing point
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "rgba(160, 185, 220, 0.55)";
-  for (const t of [0.35, 0.65]) {
-    const x = w * t;
-    ctx.beginPath();
-    ctx.moveTo(vpX, horizon);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
-
-  // center dashes
-  ctx.strokeStyle = "rgba(170, 195, 230, 0.6)";
-  ctx.lineWidth = 3;
-  for (let y = horizon; y < h; y += 46) {
-    ctx.beginPath();
-    ctx.moveTo(vpX, y);
-    ctx.lineTo(vpX, Math.min(h, y + 16));
-    ctx.stroke();
+  // perspective dashes on the lane boundaries: segments get longer
+  // and thicker toward the viewer (geometric spacing in depth)
+  ctx.strokeStyle = "rgba(190, 210, 240, 0.55)";
+  let depth = 0.05;
+  while (depth < 1) {
+    const gap = 0.045 + depth * 0.11;
+    const dashEnd = Math.min(1, depth + gap * 0.55);
+    ctx.lineWidth = 1 + depth * 3;
+    for (const frac of [1 / 3, 0.5, 2 / 3]) {
+      const [x1, y1] = roadPoint(g, h, frac, depth);
+      const [x2, y2] = roadPoint(g, h, frac, dashEnd);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    depth += gap;
   }
 }
 
 function drawWetSurface(ctx, ws, w, h) {
-  const horizon = h * 0.45;
-  const leftX = w * 0.2;
-  const rightX = w * 0.8;
+  const g = roadGeometry(w, h);
 
   ctx.lineWidth = 1;
   for (const s of ws.wetStreaks) {
-    const x = leftX + s.x * (rightX - leftX);
-    const y = horizon + s.y * (h - horizon);
+    const [x, y] = roadPoint(g, h, s.x, s.y);
     if (s.warm) {
       // headlight reflection streak
       ctx.strokeStyle = "rgba(255, 214, 150, 0.12)";
@@ -205,30 +231,35 @@ function drawWetSurface(ctx, ws, w, h) {
       ctx.lineTo(x, Math.min(h, y + 2 + s.len * 0.15));
       ctx.stroke();
     } else {
-      // wet sheen: soft horizontal streak on the asphalt
+      // wet sheen: soft horizontal streak on the asphalt, clipped
+      // to the road edge at that depth
+      const rightEdge = roadPoint(g, h, 1, s.y)[0];
       ctx.strokeStyle = "rgba(140, 180, 255, 0.05)";
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(Math.min(rightX, x + s.len), y + 1);
+      ctx.lineTo(Math.min(rightEdge, x + s.len), y + 1);
       ctx.stroke();
     }
   }
 }
 
 function drawHeadlightReflections(ctx, w, h) {
-  const horizon = h * 0.45;
+  const g = roadGeometry(w, h);
+  const { horizon } = g;
   // reflections on the wet road surface: keep the streaks below the
-  // horizon and inside the road trapezoid (previously drawn from the
-  // top corners of the screen, crossing the sky/city as thick beams)
-  for (const side of [0.44, 0.56]) {
-    const g = ctx.createLinearGradient(0, horizon, 0, h);
-    g.addColorStop(0, "rgba(255, 214, 150, 0)");
-    g.addColorStop(1, "rgba(255, 214, 150, 0.22)");
-    ctx.strokeStyle = g;
+  // horizon and inside the road (previously drawn from the top
+  // corners of the screen, crossing the sky/city as thick beams)
+  for (const frac of [0.38, 0.62]) {
+    const grad = ctx.createLinearGradient(0, horizon, 0, h);
+    grad.addColorStop(0, "rgba(255, 214, 150, 0)");
+    grad.addColorStop(1, "rgba(255, 214, 150, 0.22)");
+    ctx.strokeStyle = grad;
     ctx.lineWidth = 10;
+    const [x1, y1] = roadPoint(g, h, frac, 0.05);
+    const [x2, y2] = roadPoint(g, h, frac < 0.5 ? 0.25 : 0.75, 1);
     ctx.beginPath();
-    ctx.moveTo(w * side, horizon + 6);
-    ctx.lineTo(w * (side + (side < 0.5 ? -0.14 : 0.14)), h);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.stroke();
   }
 }
@@ -258,24 +289,30 @@ function drawRain(ctx, ws, w, h) {
 
 function drawWipers(ctx, ws, w, h) {
   const horizon = h * 0.45;
-  const r = Math.min(w, h - horizon) * 0.45;
-  for (const side of [0.3, 0.7]) {
+  // Pivots at the bottom of the windshield (tucked behind the
+  // dashboard band in the integrated view), blades sweeping the
+  // road area. Previously the pivots floated mid-screen at the
+  // horizon and the giant blades/arcs crossed the buildings/sky.
+  const bladeLen = (h - horizon) * 0.85;
+  const cy = h * 0.99;
+  const arcStart = -Math.PI / 2 - ws.wiper.maxAngle / 2;
+  const arcEnd = -Math.PI / 2 + ws.wiper.maxAngle / 2;
+  for (const side of [0.32, 0.68]) {
     const cx = w * side;
-    const cy = horizon + r * 0.5;
-    const start = -Math.PI / 2;
-    // faint swept path, then the blade at the wiper's current angle.
-    // Previously the arc rotated without bound off ws.time and the
-    // wiper.angle state maintained by updateWindshield was ignored.
+    const dir = side < 0.5 ? 1 : -1;
+
+    // faint swept path
     ctx.beginPath();
-    ctx.arc(cx, cy, r, start, start + ws.wiper.maxAngle);
+    ctx.arc(cx, cy, bladeLen, arcStart, arcEnd);
     ctx.strokeStyle = "rgba(220, 230, 255, 0.15)";
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    const bladeAngle = start + ws.wiper.angle;
+    // blade at the wiper's current angle, sweeping around vertical
+    const theta = -Math.PI / 2 + dir * (ws.wiper.angle - ws.wiper.maxAngle / 2);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(bladeAngle) * r, cy + Math.sin(bladeAngle) * r);
+    ctx.lineTo(cx + Math.cos(theta) * bladeLen, cy + Math.sin(theta) * bladeLen);
     ctx.strokeStyle = "rgba(220, 230, 255, 0.7)";
     ctx.lineWidth = 5;
     ctx.stroke();
