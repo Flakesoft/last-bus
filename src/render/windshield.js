@@ -55,21 +55,55 @@ function createWetStreaks(count) {
   }));
 }
 
+// Roadside objects along an endless loop of road. Each has a world
+// position z (meters); relative distance (z - bus distance, wrapped
+// around the loop) drives its perspective size/position each frame,
+// so they stream past as the bus moves.
+function createRoadsideObjects() {
+  const objects = [];
+  let z = 8;
+  while (z < 720) {
+    const side = Math.random() < 0.5 ? 0 : 1;
+    objects.push({
+      z,
+      frac: side === 0 ? -0.16 - Math.random() * 0.14 : 1.16 + Math.random() * 0.14,
+      type: Math.random() < 0.45 ? "lamp" : "tree",
+      seed: Math.random() * Math.PI * 2
+    });
+    z += 10 + Math.random() * 14;
+  }
+  return { objects, loopLength: z + 30 };
+}
+
+// How far down the screen (0 = horizon, 1 = at the bus) something
+// `relMeters` ahead appears. Hyperbolic falloff gives the usual
+// fast-approach effect: distant objects crawl, near ones whip past.
+export function perspectiveDepth(relMeters) {
+  if (relMeters <= 0) return 1;
+  return 1 / (1 + relMeters * 0.035);
+}
+
 export function createWindshield() {
+  const roadside = createRoadsideObjects();
   return {
     time: 0,
+    distance: 0, // odometer, meters driven
     width: 0,
     height: 0,
     rain: { drops: createRainDrops(140), intensity: 1 },
     wiper: { on: false, angle: 0, maxAngle: Math.PI / 2, phase: 0 },
     stars: createStars(50),
     city: createCity(24),
-    wetStreaks: createWetStreaks(36)
+    wetStreaks: createWetStreaks(36),
+    roadside: roadside.objects,
+    roadsideLoop: roadside.loopLength,
+    stopShelters: [] // filled in by main.js from the route data: [{z, name}]
   };
 }
 
-export function updateWindshield(ws, dt) {
+export function updateWindshield(ws, dt, speedKmh = 0) {
   ws.time += dt;
+  ws.distance += (speedKmh / 3.6) * dt;
 
   const wiper = ws.wiper;
   if (wiper.on) {
@@ -161,7 +195,7 @@ function roadPoint(g, h, frac, depth) {
   return [topX + (botX - topX) * depth, g.horizon + (h - g.horizon) * depth];
 }
 
-function drawRoad(ctx, w, h) {
+function drawRoad(ctx, ws, w, h) {
   const g = roadGeometry(w, h);
   const { horizon } = g;
 
@@ -169,6 +203,25 @@ function drawRoad(ctx, w, h) {
   // gradient does not show through as blue blocks beside the road
   ctx.fillStyle = "#06080f";
   ctx.fillRect(0, horizon, w, h - horizon);
+
+  // sidewalks flanking the road, giving the roadside objects
+  // something to stand on and reinforcing the perspective
+  const quad = (f0, f1) => {
+    const [ax, ay] = roadPoint(g, h, f0, 0);
+    const [bx, by] = roadPoint(g, h, f1, 0);
+    const [cx, cy] = roadPoint(g, h, f1, 1);
+    const [dx, dy] = roadPoint(g, h, f0, 1);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(dx, dy);
+    ctx.closePath();
+    ctx.fill();
+  };
+  ctx.fillStyle = "#0c1018";
+  quad(-0.22, 0);
+  quad(1, 1.22);
 
   // road surface first, so the edge/dash strokes drawn afterwards
   // are not painted over by the fill
@@ -197,23 +250,137 @@ function drawRoad(ctx, w, h) {
   ctx.lineTo(g.botRight, h);
   ctx.stroke();
 
-  // perspective dashes on the lane boundaries: segments get longer
-  // and thicker toward the viewer (geometric spacing in depth)
+  // Lane dashes in world space (5m dash, 7m gap), projected through
+  // the same perspective curve as the roadside objects. Their phase
+  // comes from the odometer, so they stream toward the viewer at a
+  // rate matching the bus speed — this is what sells the motion.
   ctx.strokeStyle = "rgba(190, 210, 240, 0.55)";
-  let depth = 0.05;
-  while (depth < 1) {
-    const gap = 0.045 + depth * 0.11;
-    const dashEnd = Math.min(1, depth + gap * 0.55);
-    ctx.lineWidth = 1 + depth * 3;
-    for (const frac of [1 / 3, 0.5, 2 / 3]) {
-      const [x1, y1] = roadPoint(g, h, frac, depth);
-      const [x2, y2] = roadPoint(g, h, frac, dashEnd);
+  const cycle = 12;
+  const dashLen = 5;
+  const viewDist = 170;
+  const phase = mod(ws.distance, cycle);
+  for (const frac of [1 / 3, 0.5, 2 / 3]) {
+    for (let rel = -phase; rel < viewDist; rel += cycle) {
+      if (rel + dashLen < 0) continue;
+      const depthNear = perspectiveDepth(Math.max(0, rel));
+      const depthFar = perspectiveDepth(rel + dashLen);
+      const [x1, y1] = roadPoint(g, h, frac, depthNear);
+      const [x2, y2] = roadPoint(g, h, frac, depthFar);
+      ctx.lineWidth = 1 + depthNear * 3.5;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
     }
-    depth += gap;
+  }
+}
+
+function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
+  const [x, y] = roadPoint(g, h, obj.frac, sd);
+  if (obj.type === "lamp") {
+    const poleH = 20 + 170 * Math.pow(sd, 1.1);
+    const inward = obj.frac < 0.5 ? 1 : -1;
+    const armLen = 4 + 26 * sd;
+    const topY = y - poleH;
+    ctx.strokeStyle = "rgba(160, 175, 200, 0.6)";
+    ctx.lineWidth = Math.max(1, 2.5 * sd);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, topY);
+    ctx.lineTo(x + inward * armLen, topY);
+    ctx.stroke();
+    // lamp glow: soft halo + bright core, stronger when near
+    const headX = x + inward * armLen;
+    ctx.fillStyle = "rgba(255, 214, 150, " + (0.16 * sd).toFixed(2) + ")";
+    ctx.beginPath();
+    ctx.arc(headX, topY, 4 + 16 * sd, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 230, 180, " + (0.35 + 0.45 * sd).toFixed(2) + ")";
+    ctx.beginPath();
+    ctx.arc(headX, topY, 1.5 + 4 * sd, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // tree: trunk + layered dark canopy blobs offset by its seed
+    const trunkH = 12 + 78 * Math.pow(sd, 1.15);
+    const r = 10 + 68 * Math.pow(sd, 1.15);
+    ctx.strokeStyle = "rgba(60, 48, 38, 0.9)";
+    ctx.lineWidth = Math.max(1, 3 * sd);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - trunkH);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(14, 32, 22, 0.95)";
+    const blobs = [
+      [0, -trunkH - r * 0.55, r],
+      [-r * 0.55, -trunkH - r * 0.25, r * 0.7],
+      [r * 0.55, -trunkH - r * 0.3, r * 0.75]
+    ];
+    for (const [dx, dy, br] of blobs) {
+      ctx.beginPath();
+      ctx.arc(x + dx * Math.sin(obj.seed), y + dy, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawRoadside(ctx, ws, w, h) {
+  const g = roadGeometry(w, h);
+  const viewDist = 200;
+  const visible = [];
+  for (const obj of ws.roadside) {
+    const rel = mod(obj.z - ws.distance, ws.roadsideLoop);
+    if (rel > viewDist) continue; // beyond view, or just passed behind
+    visible.push({ obj, rel, sd: perspectiveDepth(rel) });
+  }
+  // far first, so nearer objects paint over distant ones
+  visible.sort((a, b) => b.rel - a.rel);
+  for (const v of visible) drawRoadsideObject(ctx, g, h, v.obj, v.rel, v.sd);
+
+  // bus stop shelters (placed by main.js from the route data)
+  for (const stop of ws.stopShelters || []) {
+    const rel = stop.z - ws.distance;
+    if (rel < 0 || rel > viewDist) continue;
+    drawStopShelter(ctx, g, h, stop, perspectiveDepth(rel));
+  }
+}
+
+function drawStopShelter(ctx, g, h, stop, sd) {
+  const [x, y] = roadPoint(g, h, 1.24, sd);
+  const width = 22 + 150 * sd;
+  const postH = 16 + 110 * Math.pow(sd, 1.2);
+  const left = x - width / 2;
+  const roofY = y - postH;
+
+  ctx.strokeStyle = "rgba(170, 190, 220, 0.55)";
+  ctx.lineWidth = Math.max(1, 2.5 * sd);
+  ctx.beginPath();
+  ctx.moveTo(left, y);
+  ctx.lineTo(left, roofY);
+  ctx.moveTo(left + width, y);
+  ctx.lineTo(left + width, roofY);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(150, 175, 215, 0.5)";
+  ctx.fillRect(left - 3 * sd, roofY - 3 * sd, width + 6 * sd, Math.max(1.5, 4 * sd));
+
+  // bench
+  ctx.strokeStyle = "rgba(210, 180, 120, 0.6)";
+  ctx.beginPath();
+  ctx.moveTo(left + 4 * sd, y - postH * 0.38);
+  ctx.lineTo(left + width - 4 * sd, y - postH * 0.38);
+  ctx.stroke();
+
+  // stop sign placard on the near post
+  const signW = 8 + 26 * sd;
+  const signH = 6 + 18 * sd;
+  ctx.fillStyle = "rgba(235, 240, 250, 0.9)";
+  ctx.fillRect(left - signW - 2, roofY, signW, signH);
+  if (sd > 0.3) {
+    ctx.fillStyle = "#101623";
+    ctx.font = "bold " + Math.max(6, 11 * sd) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("18A", left - 2 - signW / 2, roofY + signH * 0.72);
+    ctx.textAlign = "left";
   }
 }
 
@@ -295,20 +462,13 @@ function drawWipers(ctx, ws, w, h) {
   // horizon and the giant blades/arcs crossed the buildings/sky.
   const bladeLen = (h - horizon) * 0.85;
   const cy = h * 0.99;
-  const arcStart = -Math.PI / 2 - ws.wiper.maxAngle / 2;
-  const arcEnd = -Math.PI / 2 + ws.wiper.maxAngle / 2;
   for (const side of [0.32, 0.68]) {
     const cx = w * side;
     const dir = side < 0.5 ? 1 : -1;
 
-    // faint swept path
-    ctx.beginPath();
-    ctx.arc(cx, cy, bladeLen, arcStart, arcEnd);
-    ctx.strokeStyle = "rgba(220, 230, 255, 0.15)";
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
     // blade at the wiper's current angle, sweeping around vertical
+    // (no swept-path arc: at this radius it drew giant domes across
+    // the whole windshield)
     const theta = -Math.PI / 2 + dir * (ws.wiper.angle - ws.wiper.maxAngle / 2);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
@@ -329,9 +489,10 @@ export function renderWindshield(ctx, ws) {
   drawStars(ctx, ws, w, h);
   drawMoon(ctx, w, h);
   drawCity(ctx, ws, w, h);
-  drawRoad(ctx, w, h);
+  drawRoad(ctx, ws, w, h);
   drawWetSurface(ctx, ws, w, h);
   drawHeadlightReflections(ctx, w, h);
+  drawRoadside(ctx, ws, w, h);
   drawRain(ctx, ws, w, h);
   if (ws.wiper.on) {
     drawWipers(ctx, ws, w, h);

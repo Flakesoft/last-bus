@@ -7,6 +7,30 @@ const canvas = document.getElementById("game-canvas");
 const ctx = canvas.getContext("2d");
 const clockEl = document.getElementById("clock");
 const fpsEl = document.getElementById("fps");
+const nextStopEl = document.getElementById("next-stop");
+const stopDistEl = document.getElementById("stop-dist");
+const servedEl = document.getElementById("served");
+const promptEl = document.getElementById("prompt");
+
+// Route distances are compressed (16 km of route -> ~1.9 km of driving,
+// roughly a 3-minute night run) so stops actually happen in a session.
+const ROUTE_METERS_PER_KM = 120;
+const scaledStops = ROUTE_18A.stops.map((s) => ({
+  name: s.name,
+  z: s.distance * ROUTE_METERS_PER_KM
+}));
+
+// Stops[0] is the origin the bus departs from, so the first target is
+// index 1 and it counts as already served.
+const routeState = {
+  nextIndex: 1,
+  served: 1,
+  missed: 0,
+  dwelling: false,
+  dwellEndsAt: 0,
+  notice: "",
+  noticeUntil: 0
+};
 
 const KEYMAP = {
   KeyW: "throttle",
@@ -44,6 +68,10 @@ function resize() {
 }
 
 function onKeyDown(event) {
+  if (event.code === "KeyT" && !event.repeat) {
+    restartRoute();
+    return;
+  }
   if (Object.prototype.hasOwnProperty.call(KEYMAP, event.code)) {
     if (event.code.startsWith("Arrow")) event.preventDefault();
     game.keys.add(event.code);
@@ -91,23 +119,134 @@ function applyInput() {
   };
 }
 
+function currentStop() {
+  return scaledStops[routeState.nextIndex] || null;
+}
+
+function restartRoute() {
+  routeState.nextIndex = 1;
+  routeState.served = 1;
+  routeState.missed = 0;
+  routeState.dwelling = false;
+  routeState.notice = "";
+  routeState.noticeUntil = 0;
+  if (game.windshield) game.windshield.distance = 0;
+  if (game.cockpit) {
+    game.cockpit.speed = 0;
+    game.cockpit.rpm = 0;
+    game.cockpit.fuel = 100;
+    game.cockpit.doorsTarget = 0;
+    game.cockpit.doorAmount = 0;
+  }
+  updateRouteHud(true);
+}
+
+// Stop logic: arrive by braking to (near) a halt inside the shelter
+// zone, doors open for a few seconds, then the bus pulls away. Blow
+// past the zone and the stop counts as missed.
+function updateRoute() {
+  const stop = currentStop();
+
+  if (routeState.dwelling) {
+    if (game.cockpit) game.cockpit.doorsTarget = 1;
+    if (game.time >= routeState.dwellEndsAt) {
+      routeState.dwelling = false;
+      routeState.nextIndex++;
+      routeState.notice = "doors closing…";
+      routeState.noticeUntil = game.time + 2.5;
+      if (game.cockpit) game.cockpit.doorsTarget = 0;
+      if (game.foley) game.foley.pneumaticDoors();
+    }
+    updateRouteHud();
+    return;
+  }
+
+  if (!stop || !game.windshield) {
+    updateRouteHud();
+    return;
+  }
+
+  const dist = stop.z - game.windshield.distance;
+  const speed = game.cockpit ? game.cockpit.speed : 0;
+
+  if (dist < 25 && dist > -8 && speed < 2.5) {
+    routeState.dwelling = true;
+    routeState.dwellEndsAt = game.time + 5;
+    routeState.served++;
+    if (game.cockpit) game.cockpit.doorsTarget = 1;
+    if (game.foley) {
+      game.foley.stopBell();
+      game.foley.pneumaticDoors();
+    }
+  } else if (dist <= -8) {
+    routeState.missed++;
+    routeState.nextIndex++;
+    routeState.notice = "missed stop — " + stop.name;
+    routeState.noticeUntil = game.time + 4;
+    if (game.foley) game.foley.stopBell();
+  }
+
+  updateRouteHud();
+}
+
+const hudCache = {};
+function setHudText(el, key, text, force) {
+  if (!el) return;
+  if (force || hudCache[key] !== text) {
+    el.textContent = text;
+    hudCache[key] = text;
+  }
+}
+
+function updateRouteHud(force = false) {
+  const stop = currentStop();
+  const dist = stop && game.windshield ? stop.z - game.windshield.distance : 0;
+
+  let prompt = "";
+  if (routeState.dwelling && stop) {
+    prompt = stop.name + " — doors open";
+  } else if (!stop) {
+    prompt = "end of the line — press t to run it again";
+  } else if (game.time < routeState.noticeUntil) {
+    prompt = routeState.notice;
+  } else if (dist < 90 && dist >= -8) {
+    prompt = stop.name + " — brake to a stop at the shelter";
+  }
+
+  setHudText(nextStopEl, "nextStop", stop ? stop.name : "— (end of line)", force);
+  setHudText(stopDistEl, "stopDist", stop ? (dist >= 0 ? Math.round(dist) + " m" : "passed") : "—", force);
+  const servedText =
+    routeState.served + " / " + scaledStops.length +
+    (routeState.missed ? " (" + routeState.missed + " missed)" : "");
+  setHudText(servedEl, "served", servedText, force);
+  setHudText(promptEl, "prompt", prompt, force);
+}
+
 function update(dt) {
   game.dt = dt;
   game.time += dt;
 
+  // while dwelling at a stop the bus stays put with the brake on,
+  // whatever the pedals say
+  const effectiveInput = routeState.dwelling
+    ? { throttle: false, brake: true, wipers: game.input.wipers, rain: game.input.rain }
+    : game.input;
+
   if (game.cockpit) {
-    updateCockpit(game.cockpit, dt, game.input);
+    updateCockpit(game.cockpit, dt, effectiveInput);
     updateTactileFeedback(game.cockpit, performance.now());
   }
 
   if (game.windshield) {
     game.windshield.wiper.on = game.input.wipers;
     game.windshield.rain.intensity = game.input.rain ? 1 : 0.35;
-    updateWindshield(game.windshield, dt);
+    updateWindshield(game.windshield, dt, game.cockpit ? game.cockpit.speed : 0);
   }
 
+  updateRoute();
+
   if (game.foley) {
-    const engineOn = game.input.throttle || (game.cockpit && game.cockpit.speed > 0);
+    const engineOn = effectiveInput.throttle || (game.cockpit && game.cockpit.speed > 0);
     game.foley.setEngine(engineOn);
     game.foley.setRainIntensity(game.input.rain ? 0.9 : 0.25);
   }
@@ -163,6 +302,7 @@ function init() {
   game.route = ROUTE_18A;
   game.cockpit = createCockpit();
   game.windshield = createWindshield();
+  game.windshield.stopShelters = scaledStops;
   game.foley = createFoley();
 
   // register the audio-gesture listeners first so resumeAudio runs
@@ -175,6 +315,7 @@ function init() {
   window.addEventListener("blur", onBlur);
 
   resize();
+  updateRouteHud(true);
   game.lastTime = performance.now();
   game.fpsWindowStart = performance.now();
   game.rafId = requestAnimationFrame(frame);

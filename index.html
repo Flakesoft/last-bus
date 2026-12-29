@@ -14,6 +14,9 @@
         <div class="hud-row"><span>route</span><span>18a / last line of the night</span></div>
         <div class="hud-row"><span>clock</span><span id="clock">--:--:--</span></div>
         <div class="hud-row"><span>fps</span><span id="fps">--</span></div>
+        <div class="hud-row"><span>next stop</span><span id="next-stop">—</span></div>
+        <div class="hud-row"><span>distance</span><span id="stop-dist">—</span></div>
+        <div class="hud-row"><span>stops served</span><span id="served">0 / 6</span></div>
       </section>
       <section class="panel panel-windshield">
         <h2>windshield</h2>
@@ -21,9 +24,10 @@
       </section>
       <section class="panel panel-buttons">
         <h2>controls</h2>
-        <p class="hud-sub">w throttle, s brake, f wipers, r rain</p>
+        <p class="hud-sub">w throttle, s brake, f wipers, r rain, t restart route</p>
       </section>
     </div>
+    <div id="prompt" class="prompt" aria-live="polite"></div>
     <canvas id="game-canvas" aria-label="game canvas"></canvas>
     <script type="module" src="src/main.js"></script>
   </body>

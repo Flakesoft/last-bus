@@ -12,6 +12,8 @@ export function createCockpit() {
     brakePressed: false,
     sway: 0,
     swayTarget: 0,
+    doorsTarget: 0, // 0 = closed, 1 = open (set by the stop logic in main)
+    doorAmount: 0, // animated position of the door leaves
     buttons: BUTTON_IDS.map((id) => createTactileButton(id, id))
   };
 }
@@ -68,6 +70,12 @@ export function updateCockpit(cockpit, dt, input) {
 
   const swayK = Math.min(1, dt * 8);
   cockpit.sway += (cockpit.swayTarget - cockpit.sway) * swayK;
+
+  // slide the door leaves toward their target (open at stops)
+  const doorTarget = Math.max(0, Math.min(1, cockpit.doorsTarget ?? 0));
+  const doorDelta = doorTarget - cockpit.doorAmount;
+  const doorStep = dt * 0.9;
+  cockpit.doorAmount += Math.max(-doorStep, Math.min(doorStep, doorDelta));
 }
 
 export function getCameraSway(cockpit) {
@@ -103,6 +111,157 @@ function drawHalfGauge(ctx, cx, cy, r, fraction, color) {
   ctx.stroke();
 }
 
+// Bus interior framing the windshield view: header + rear-view
+// mirror up top, A-pillars down the sides, and the passenger door
+// on the right whose leaves slide apart at stops.
+function drawInteriorFrame(ctx, w, bandY, cockpit) {
+  const h = ctx.canvas.height;
+  ctx.fillStyle = "rgba(8, 11, 18, 0.96)";
+
+  // header across the top
+  ctx.fillRect(0, 0, w, 44);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+  ctx.fillRect(0, 44, w, 1);
+
+  // A-pillars, tapering toward the top corners
+  ctx.fillStyle = "rgba(8, 11, 18, 0.96)";
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(56, 0);
+  ctx.lineTo(122, bandY);
+  ctx.lineTo(0, bandY + 30);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(w, 0);
+  ctx.lineTo(w - 56, 0);
+  ctx.lineTo(w - 122, bandY);
+  ctx.lineTo(w, bandY + 30);
+  ctx.closePath();
+  ctx.fill();
+  // pillar inner edge highlights
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(56, 2);
+  ctx.lineTo(122, bandY);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(w - 56, 2);
+  ctx.lineTo(w - 122, bandY);
+  ctx.stroke();
+
+  // rear-view mirror hanging from the header
+  const mirrorW = 156;
+  const mirrorX = w / 2 - mirrorW / 2;
+  ctx.fillStyle = "#0a0d14";
+  ctx.fillRect(w / 2 - 3, 44, 6, 14);
+  const mirrorGrad = ctx.createLinearGradient(mirrorX, 58, mirrorX, 98);
+  mirrorGrad.addColorStop(0, "#232f47");
+  mirrorGrad.addColorStop(1, "#141c2c");
+  roundRectPath(ctx, mirrorX, 58, mirrorW, 40, 9);
+  ctx.fillStyle = mirrorGrad;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(220, 235, 255, 0.14)";
+  ctx.beginPath();
+  ctx.moveTo(mirrorX + 18, 92);
+  ctx.lineTo(mirrorX + 62, 64);
+  ctx.moveTo(mirrorX + 58, 94);
+  ctx.lineTo(mirrorX + 96, 68);
+  ctx.stroke();
+
+  drawDoor(ctx, w, bandY, cockpit);
+}
+
+function drawDoor(ctx, w, bandY, cockpit) {
+  const doorW = 132;
+  const doorX = w - doorW - 14;
+  const doorTop = 58;
+  const doorBot = Math.max(doorTop + 60, bandY);
+  const amount = Math.max(0, Math.min(1, cockpit.doorAmount ?? 0));
+  const leafW = doorW / 2;
+  const slide = amount * leafW * 0.92;
+
+  // warm doorway revealed as the leaves part
+  if (slide > 0.5) {
+    const openX = doorX + leafW - slide;
+    const openW = slide * 2;
+    const glow = ctx.createLinearGradient(0, doorTop, 0, doorBot);
+    glow.addColorStop(0, "#241a10");
+    glow.addColorStop(1, "#40301a");
+    ctx.fillStyle = glow;
+    ctx.fillRect(openX, doorTop, openW, doorBot - doorTop);
+    // step at the bottom of the doorway
+    ctx.fillStyle = "rgba(255, 214, 150, 0.35)";
+    ctx.fillRect(openX, doorBot - 8, openW, 3);
+  }
+
+  // the two leaves, slid outward by `slide`
+  for (const side of [0, 1]) {
+    const leafX = side === 0 ? doorX - slide : doorX + leafW + slide;
+    ctx.fillStyle = "rgba(13, 18, 30, 0.94)";
+    ctx.fillRect(leafX, doorTop, leafW, doorBot - doorTop);
+    // leaf window
+    ctx.fillStyle = "rgba(170, 205, 240, 0.10)";
+    ctx.fillRect(leafX + 8, doorTop + 12, leafW - 16, (doorBot - doorTop) * 0.42);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(leafX + 0.5, doorTop + 0.5, leafW - 1, doorBot - doorTop - 1);
+    // grab handle near the meeting edge
+    const handleX = side === 0 ? leafX + leafW - 10 : leafX + 4;
+    ctx.strokeStyle = "rgba(220, 230, 255, 0.4)";
+    ctx.beginPath();
+    ctx.moveTo(handleX, doorTop + (doorBot - doorTop) * 0.55);
+    ctx.lineTo(handleX, doorTop + (doorBot - doorTop) * 0.72);
+    ctx.stroke();
+  }
+
+  // indicator dot above the door: amber while moving/open, green shut
+  const moving = Math.abs((cockpit.doorsTarget ?? 0) - amount) > 0.01;
+  ctx.beginPath();
+  ctx.arc(doorX + doorW / 2, doorTop - 10, 4, 0, Math.PI * 2);
+  ctx.fillStyle = moving || amount > 0.01 ? "rgba(255, 184, 77, 0.95)" : "rgba(125, 255, 155, 0.8)";
+  ctx.fill();
+}
+
+function drawSteeringWheel(ctx, cx, cy, r) {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = "#11151f";
+  ctx.lineWidth = 10;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // spokes
+  ctx.strokeStyle = "#1a2130";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx - r + 4, cy + 2);
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + r - 4, cy + 2);
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx, cy + r - 4);
+  ctx.stroke();
+  // hub
+  ctx.beginPath();
+  ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+  ctx.fillStyle = "#1b2231";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255, 184, 77, 0.9)";
+  ctx.fill();
+}
+
 export function renderCockpit(ctx, cockpit) {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
@@ -113,6 +272,9 @@ export function renderCockpit(ctx, cockpit) {
   // button label below that panel's bottom edge.
   const bandH = Math.min(190, Math.max(120, h * 0.28));
   const bandY = h - bandH;
+
+  // interior framing first, so the dashboard band overlaps its base
+  drawInteriorFrame(ctx, w, bandY, cockpit);
 
   ctx.fillStyle = "rgba(4, 6, 12, 0.88)";
   ctx.fillRect(0, bandY, w, bandH);
@@ -131,6 +293,17 @@ export function renderCockpit(ctx, cockpit) {
   const speedX = Math.max(110, w / 2 - 130);
   const rpmX = speedX + 120;
   const brakeX = rpmX + 110;
+
+  // instrument cluster backing panel behind the gauges
+  roundRectPath(ctx, speedX - 68, gaugeY - 60, brakeX - speedX + 112, 98, 14);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // steering wheel, left of the cluster, rising from behind the dash
+  drawSteeringWheel(ctx, Math.max(120, speedX - 190), bandY + 64, 47);
 
   // speed gauge, amber backlight
   drawHalfGauge(ctx, speedX, gaugeY, 44, Math.min(1, cockpit.speed / 40), "rgba(255, 184, 77, 0.9)");
