@@ -1,6 +1,6 @@
 import { ROUTE_18A } from "./data/route18a.js";
-import { createCockpit, updateCockpit, updateTactileFeedback, pressButton } from "./render/cockpit.js";
-import { createWindshield, updateWindshield } from "./render/windshield.js";
+import { createCockpit, updateCockpit, updateTactileFeedback, pressButton, renderCockpit } from "./render/cockpit.js";
+import { createWindshield, updateWindshield, renderWindshield } from "./render/windshield.js";
 import { createFoley, startFoley } from "./audio/foley.js";
 
 const canvas = document.getElementById("game-canvas");
@@ -45,9 +45,16 @@ function resize() {
 
 function onKeyDown(event) {
   if (Object.prototype.hasOwnProperty.call(KEYMAP, event.code)) {
+    if (event.code.startsWith("Arrow")) event.preventDefault();
     game.keys.add(event.code);
     applyInput();
   }
+}
+
+function onBlur() {
+  // Avoid keys getting stuck held when the window loses focus mid-press.
+  game.keys.clear();
+  applyInput();
 }
 
 function onKeyUp(event) {
@@ -66,6 +73,7 @@ function applyInput() {
   if (game.cockpit) {
     if (game.input.brake && !prevInput.brake) {
       pressButton(game.cockpit, "brake");
+      if (game.foley) game.foley.airBrake();
     }
     if (game.input.wipers && !prevInput.wipers) {
       pressButton(game.cockpit, "wiper");
@@ -94,6 +102,7 @@ function update(dt) {
 
   if (game.windshield) {
     game.windshield.wiper.on = game.input.wipers;
+    game.windshield.rain.intensity = game.input.rain ? 1 : 0.35;
     updateWindshield(game.windshield, dt);
   }
 
@@ -105,9 +114,14 @@ function update(dt) {
 }
 
 function render() {
-  // placeholder pass: the frame is intentionally left blank while the
-  // windshield and cockpit draw passes are wired up.
-  game.ctx.clearRect(0, 0, game.canvas.width, game.canvas.height);
+  if (game.windshield) {
+    renderWindshield(game.ctx, game.windshield);
+  } else {
+    game.ctx.clearRect(0, 0, game.canvas.width, game.canvas.height);
+  }
+  if (game.cockpit) {
+    renderCockpit(game.ctx, game.cockpit);
+  }
 }
 
 function frame(now) {
@@ -118,12 +132,16 @@ function frame(now) {
   update(dt);
   render();
 
-  if (game.fpsWindowStart === null || now - game.fpsWindowStart >= 1000) {
-    game.fps = game.fpsFrames;
+  game.fpsFrames++;
+  if (game.fpsWindowStart === null) {
+    game.fpsWindowStart = now;
+  } else if (now - game.fpsWindowStart >= 1000) {
+    // normalize by the actual elapsed span so slow frames still
+    // report approximately the right rate
+    game.fps = Math.round((game.fpsFrames * 1000) / (now - game.fpsWindowStart));
     game.fpsFrames = 0;
     game.fpsWindowStart = now;
   }
-  game.fpsFrames++;
 
   updateClock();
   if (fpsEl) {
@@ -135,9 +153,10 @@ function frame(now) {
 function updateClock() {
   if (!clockEl) return;
   const total = Math.floor(game.time);
-  const mm = String(Math.floor(total / 60)).padStart(2, "0");
+  const hh = String(Math.floor(total / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
   const ss = String(total % 60).padStart(2, "0");
-  clockEl.textContent = mm + ":" + ss;
+  clockEl.textContent = hh + ":" + mm + ":" + ss;
 }
 
 function init() {
@@ -146,10 +165,14 @@ function init() {
   game.windshield = createWindshield();
   game.foley = createFoley();
 
+  // register the audio-gesture listeners first so resumeAudio runs
+  // before onKeyDown (listener order = registration order); otherwise
+  // the first brake press would try to play before audio is allowed
+  startFoley();
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
-  startFoley();
+  window.addEventListener("blur", onBlur);
 
   resize();
   game.lastTime = performance.now();

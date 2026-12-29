@@ -12,8 +12,12 @@ function ensureAudio() {
 
 function resumeAudio() {
   audioAllowed = true;
-  if (audioCtx && audioCtx.state === "suspended") {
-    audioCtx.resume();
+  // Create the context here, inside the user-gesture handler. Creating it
+  // later (e.g. on the next animation frame) can leave it suspended, and
+  // resumeAudio would not run again until the next gesture.
+  const ctx = ensureAudio();
+  if (ctx && ctx.state === "suspended") {
+    ctx.resume();
   }
 }
 
@@ -83,27 +87,27 @@ function makeRain(ctx, master) {
 }
 
 function makeAirbrake(ctx, master) {
-  const buffer = createNoiseBuffer(ctx, 1);
-  const src = ctx.createBufferSource();
-  src.buffer = buffer;
-  const filter = ctx.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.frequency.value = 1600;
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0, ctx.currentTime);
-  gain.gain.linearRampToValueAtTime(0.25, ctx.currentTime + 0.08);
-  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.9);
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(master);
-  let started = false;
-  return {
-    start() {
-      if (!started) {
-        started = true;
-        src.start();
-      }
-    }
+  // Build fresh nodes on every call (like makeDoors/makeBell). The previous
+  // version scheduled the gain envelope once at creation time, so by the
+  // time start() was called the envelope was long over (silent), and the
+  // `started` flag made every later call a no-op.
+  return function airBrake() {
+    const buffer = createNoiseBuffer(ctx, 1);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 1600;
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.25, t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    src.start(t);
+    src.stop(t + 1);
   };
 }
 
@@ -199,11 +203,12 @@ export function createFoley() {
     setRainIntensity(v) {
       const n = ensureFoleyNodes(this);
       if (!n) return;
-      n.rain.gain.gain.setTargetAtTime(v, n.ctx.currentTime, 0.2);
+      const level = Math.max(0, Math.min(1, Number(v) || 0));
+      n.rain.gain.gain.setTargetAtTime(level, n.ctx.currentTime, 0.2);
     },
     airBrake() {
       const n = ensureFoleyNodes(this);
-      if (n) n.airbrake.start();
+      if (n) n.airbrake();
     },
     pneumaticDoors() {
       const n = ensureFoleyNodes(this);

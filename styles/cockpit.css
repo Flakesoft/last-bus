@@ -37,6 +37,9 @@ body {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  /* canvas is also fixed and later in the DOM; without a z-index it
+     paints over (and fully hides) the HUD panels */
+  z-index: 2;
 }
 
 .panel {

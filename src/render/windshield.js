@@ -43,20 +43,44 @@ function createCity(count) {
   return buildings;
 }
 
+function createWetStreaks(count) {
+  // Positions are generated once (normalized 0..1 across the road) so the
+  // streaks stay put. Calling Math.random() inside the draw pass made
+  // them flicker randomly every frame.
+  return Array.from({ length: count }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    len: 20 + Math.random() * 60,
+    warm: Math.random() < 0.3
+  }));
+}
+
 export function createWindshield() {
   return {
     time: 0,
     width: 0,
     height: 0,
     rain: { drops: createRainDrops(140), intensity: 1 },
-    wiper: { on: false, angle: 0, maxAngle: Math.PI / 2 },
+    wiper: { on: false, angle: 0, maxAngle: Math.PI / 2, phase: 0 },
     stars: createStars(50),
-    city: createCity(24)
+    city: createCity(24),
+    wetStreaks: createWetStreaks(36)
   };
 }
 
 export function updateWindshield(ws, dt) {
   ws.time += dt;
+
+  const wiper = ws.wiper;
+  if (wiper.on) {
+    wiper.phase += dt * 2.4;
+    const t = (wiper.phase % (Math.PI * 2)) / Math.PI; // 0..2 over a full sweep cycle
+    wiper.angle = wiper.maxAngle * (t <= 1 ? t : 2 - t);
+  } else if (wiper.angle > 0) {
+    // Park the blade back at angle 0 instead of freezing mid-screen.
+    wiper.angle = Math.max(0, wiper.angle - dt * wiper.maxAngle * 1.2);
+    if (wiper.angle === 0) wiper.phase = 0;
+  }
 }
 
 function drawSky(ctx, w, h) {
@@ -115,6 +139,20 @@ function drawRoad(ctx, w, h) {
   const leftX = w * 0.2;
   const rightX = w * 0.8;
 
+  // road surface first, so the edge/divider strokes drawn afterwards
+  // are not painted over by the fill
+  const grad = ctx.createLinearGradient(0, horizon, 0, h);
+  grad.addColorStop(0, "#0d1119");
+  grad.addColorStop(1, "#05070c");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(leftX, horizon);
+  ctx.lineTo(rightX, horizon);
+  ctx.lineTo(rightX, h);
+  ctx.lineTo(leftX, h);
+  ctx.closePath();
+  ctx.fill();
+
   // perspective frame
   ctx.lineCap = "butt";
   ctx.strokeStyle = "#0a0d16";
@@ -139,19 +177,6 @@ function drawRoad(ctx, w, h) {
     ctx.stroke();
   }
 
-  // road surface
-  const grad = ctx.createLinearGradient(0, horizon, 0, h);
-  grad.addColorStop(0, "#0d1119");
-  grad.addColorStop(1, "#05070c");
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(leftX, horizon);
-  ctx.lineTo(rightX, horizon);
-  ctx.lineTo(rightX, h);
-  ctx.lineTo(leftX, h);
-  ctx.closePath();
-  ctx.fill();
-
   // center dashes
   ctx.strokeStyle = "rgba(170, 195, 230, 0.6)";
   ctx.lineWidth = 3;
@@ -163,62 +188,70 @@ function drawRoad(ctx, w, h) {
   }
 }
 
-function drawWetSurface(ctx, w, h) {
+function drawWetSurface(ctx, ws, w, h) {
   const horizon = h * 0.45;
   const leftX = w * 0.2;
   const rightX = w * 0.8;
 
-  // wet sheen: soft horizontal streaks on the asphalt
-  for (let i = 0; i < 26; i++) {
-    const x = leftX + Math.random() * (rightX - leftX);
-    const y = horizon + Math.random() * (h - horizon);
-    ctx.strokeStyle = "rgba(140, 180, 255, 0.05)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.random() * 70, y + 1);
-    ctx.stroke();
-  }
-
-  // headlight reflection streaks on the road
-  for (let i = 0; i < 10; i++) {
-    const x = leftX + Math.random() * (rightX - leftX);
-    const y = horizon + Math.random() * (h - horizon);
-    ctx.strokeStyle = "rgba(255, 214, 150, 0.12)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x, Math.min(h, y + 2 + Math.random() * 10));
-    ctx.stroke();
+  ctx.lineWidth = 1;
+  for (const s of ws.wetStreaks) {
+    const x = leftX + s.x * (rightX - leftX);
+    const y = horizon + s.y * (h - horizon);
+    if (s.warm) {
+      // headlight reflection streak
+      ctx.strokeStyle = "rgba(255, 214, 150, 0.12)";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, Math.min(h, y + 2 + s.len * 0.15));
+      ctx.stroke();
+    } else {
+      // wet sheen: soft horizontal streak on the asphalt
+      ctx.strokeStyle = "rgba(140, 180, 255, 0.05)";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(Math.min(rightX, x + s.len), y + 1);
+      ctx.stroke();
+    }
   }
 }
 
 function drawHeadlightReflections(ctx, w, h) {
   const horizon = h * 0.45;
-  for (const side of [0.15, 0.85]) {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
+  // reflections on the wet road surface: keep the streaks below the
+  // horizon and inside the road trapezoid (previously drawn from the
+  // top corners of the screen, crossing the sky/city as thick beams)
+  for (const side of [0.44, 0.56]) {
+    const g = ctx.createLinearGradient(0, horizon, 0, h);
     g.addColorStop(0, "rgba(255, 214, 150, 0)");
-    g.addColorStop(1, "rgba(255, 214, 150, 0.28)");
+    g.addColorStop(1, "rgba(255, 214, 150, 0.22)");
     ctx.strokeStyle = g;
-    ctx.lineWidth = 16;
+    ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.moveTo(w * side, 0);
-    ctx.lineTo(w * (side + 0.2), horizon + (h - horizon) * 0.5);
+    ctx.moveTo(w * side, horizon + 6);
+    ctx.lineTo(w * (side + (side < 0.5 ? -0.14 : 0.14)), h);
     ctx.stroke();
   }
 }
 
 function drawRain(ctx, ws, w, h) {
   const span = h + 40;
+  const intensity = Math.max(0, Math.min(1, ws.rain.intensity ?? 1));
+  const visible = Math.floor(ws.rain.drops.length * intensity);
   ctx.lineWidth = 1;
-  for (const d of ws.rain.drops) {
+  for (let i = 0; i < visible; i++) {
+    const d = ws.rain.drops[i];
     const travel = ws.time * d.speed;
-    let y = mod(d.y - travel, span);
+    // d.y is normalized 0..1, so scale it to pixels; rain moves down
+    // (+travel). Previously `d.y - travel` clustered every drop at
+    // y≈0..1 on load and sent them upward.
+    const y = mod(d.y * span + travel, span);
     const x = d.x * w;
     ctx.strokeStyle = "rgba(170, 205, 225, " + d.alpha.toFixed(2) + ")";
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + d.speed * 0.2, y + d.len);
+    // slight slant proportional to the streak length, not d.speed * 0.2
+    // (which stretched each drop 48-100px sideways)
+    ctx.lineTo(x + d.len * 0.18, y + d.len);
     ctx.stroke();
   }
 }
@@ -226,16 +259,25 @@ function drawRain(ctx, ws, w, h) {
 function drawWipers(ctx, ws, w, h) {
   const horizon = h * 0.45;
   const r = Math.min(w, h - horizon) * 0.45;
-  const phase = ws.time * 0.9;
   for (const side of [0.3, 0.7]) {
     const cx = w * side;
     const cy = horizon + r * 0.5;
-    const start = -Math.PI / 2 + phase * 0.25;
-    const end = start + Math.PI / 2;
+    const start = -Math.PI / 2;
+    // faint swept path, then the blade at the wiper's current angle.
+    // Previously the arc rotated without bound off ws.time and the
+    // wiper.angle state maintained by updateWindshield was ignored.
     ctx.beginPath();
-    ctx.arc(cx, cy, r, start, end);
-    ctx.strokeStyle = "rgba(220, 230, 255, 0.4)";
+    ctx.arc(cx, cy, r, start, start + ws.wiper.maxAngle);
+    ctx.strokeStyle = "rgba(220, 230, 255, 0.15)";
     ctx.lineWidth = 4;
+    ctx.stroke();
+
+    const bladeAngle = start + ws.wiper.angle;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(bladeAngle) * r, cy + Math.sin(bladeAngle) * r);
+    ctx.strokeStyle = "rgba(220, 230, 255, 0.7)";
+    ctx.lineWidth = 5;
     ctx.stroke();
   }
 }
@@ -251,7 +293,7 @@ export function renderWindshield(ctx, ws) {
   drawMoon(ctx, w, h);
   drawCity(ctx, ws, w, h);
   drawRoad(ctx, w, h);
-  drawWetSurface(ctx, w, h);
+  drawWetSurface(ctx, ws, w, h);
   drawHeadlightReflections(ctx, w, h);
   drawRain(ctx, ws, w, h);
   if (ws.wiper.on) {
