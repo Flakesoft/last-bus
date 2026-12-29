@@ -37,7 +37,12 @@ function createCity(count) {
         }
       }
     }
-    buildings.push({ x, w, h, windows });
+    buildings.push({
+      x, w, h, windows,
+      roofTank: Math.random() < 0.4,
+      antenna: Math.random() < 0.3,
+      roofX: 0.15 + Math.random() * 0.6
+    });
     x += w + 4 + Math.random() * 24;
   }
   return buildings;
@@ -88,6 +93,7 @@ export function createWindshield() {
   return {
     time: 0,
     distance: 0, // odometer, meters driven
+    laneX: 0, // bus lateral position, meters from road centre (set by main)
     width: 0,
     height: 0,
     rain: { drops: createRainDrops(140), intensity: 1 },
@@ -118,12 +124,20 @@ export function updateWindshield(ws, dt, speedKmh = 0) {
 }
 
 function drawSky(ctx, w, h) {
+  const horizon = h * 0.45;
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, "#03050b");
-  g.addColorStop(0.6, "#0a1024");
-  g.addColorStop(1, "#101a33");
+  g.addColorStop(0, "#06080d");
+  g.addColorStop(0.55, "#0c1017");
+  g.addColorStop(0.85, "#181b23");
+  g.addColorStop(1, "#0a0c11");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+  // sodium city glow hugging the horizon
+  const glow = ctx.createLinearGradient(0, horizon - 46, 0, horizon);
+  glow.addColorStop(0, "rgba(255, 170, 90, 0)");
+  glow.addColorStop(1, "rgba(255, 170, 90, 0.07)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, horizon - 46, w, 46);
 }
 
 function drawStars(ctx, ws, w, h) {
@@ -132,7 +146,7 @@ function drawStars(ctx, ws, w, h) {
     const x = s.x * w;
     const y = s.y * h;
     if (y > horizon) continue;
-    const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(ws.time * 1.5 + s.phase));
+    const twinkle = 0.15 + 0.4 * (0.5 + 0.5 * Math.sin(ws.time * 1.5 + s.phase));
     ctx.fillStyle = "rgba(220, 230, 255, " + twinkle.toFixed(2) + ")";
     ctx.beginPath();
     ctx.arc(x, y, s.r, 0, Math.PI * 2);
@@ -143,15 +157,24 @@ function drawStars(ctx, ws, w, h) {
 function drawMoon(ctx, w, h) {
   const x = w * 0.78;
   const y = h * 0.14;
-  const r = Math.min(w, h) * 0.035;
-  ctx.save();
-  ctx.shadowColor = "rgba(240, 245, 255, 0.9)";
-  ctx.shadowBlur = r * 3;
-  ctx.fillStyle = "rgba(240, 245, 255, 0.9)";
+  const r = Math.min(w, h) * 0.028;
+  // flat pale disc with craters — no glow halo (the shadowBlur glow
+  // was one of the tell-tale "generated UI" looks)
+  ctx.fillStyle = "rgba(205, 210, 198, 0.82)";
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
+  ctx.fillStyle = "rgba(150, 152, 142, 0.5)";
+  for (const [dx, dy, cr] of [[-0.3, -0.15, 0.22], [0.25, 0.3, 0.16], [0.1, -0.45, 0.12]]) {
+    ctx.beginPath();
+    ctx.arc(x + dx * r, y + dy * r, cr * r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "rgba(220, 225, 215, 0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 1.35, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 function drawCity(ctx, ws, w, h) {
@@ -163,6 +186,14 @@ function drawCity(ctx, ws, w, h) {
     ctx.fillRect(b.x, horizon - b.h, b.w, b.h);
     ctx.fillStyle = "rgba(190, 210, 245, 0.18)";
     ctx.fillRect(b.x, horizon - b.h, b.w, 2);
+    // rooftop clutter: water tank / antenna silhouettes
+    if (b.roofTank) {
+      const tankW = b.w * 0.22;
+      ctx.fillRect(b.x + b.roofX * b.w, horizon - b.h - 9, tankW, 9);
+    }
+    if (b.antenna) {
+      ctx.fillRect(b.x + b.roofX * b.w, horizon - b.h - 16, 2, 16);
+    }
     for (const win of b.windows) {
       const alpha = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(ws.time * 2 + win.phase));
       ctx.fillStyle = "rgba(255, 190, 110, " + alpha.toFixed(2) + ")";
@@ -176,27 +207,38 @@ function drawCity(ctx, ws, w, h) {
 // a wide rectangle top (0.2w..0.8w at the horizon) with continuous
 // divider lines from the vanishing point, which rendered as an
 // outlined triangle floating on a black rectangle.
-function roadGeometry(w, h) {
+const ROAD_HALF_M = 4.5; // half the road width in world meters
+
+function roadGeometry(w, h, laneX = 0) {
   const horizon = h * 0.45;
   const vpX = w / 2;
   return {
     horizon,
     vpX,
-    topLeft: vpX - w * 0.045,
-    topRight: vpX + w * 0.045,
-    botLeft: w * 0.06,
-    botRight: w * 0.94
+    laneX,
+    // narrower road than before (was 0.06w..0.94w at the bottom):
+    // a single carriageway filling most of the screen read as a
+    // featureless slab, especially with the bus unable to steer
+    topLeft: vpX - w * 0.028,
+    topRight: vpX + w * 0.028,
+    botLeft: w * 0.22,
+    botRight: w * 0.78
   };
 }
 
 function roadPoint(g, h, frac, depth) {
   const topX = g.topLeft + (g.topRight - g.topLeft) * frac;
   const botX = g.botLeft + (g.botRight - g.botLeft) * frac;
-  return [topX + (botX - topX) * depth, g.horizon + (h - g.horizon) * depth];
+  // lateral shift from steering, scaled by depth (pixels per meter
+  // grows toward the viewer), so the road slides under the bus
+  const topPxPerM = (g.topRight - g.topLeft) / (2 * ROAD_HALF_M);
+  const botPxPerM = (g.botRight - g.botLeft) / (2 * ROAD_HALF_M);
+  const shift = (g.laneX ?? 0) * (topPxPerM + (botPxPerM - topPxPerM) * depth);
+  return [topX + (botX - topX) * depth - shift, g.horizon + (h - g.horizon) * depth];
 }
 
 function drawRoad(ctx, ws, w, h) {
-  const g = roadGeometry(w, h);
+  const g = roadGeometry(w, h, ws.laneX ?? 0);
   const { horizon } = g;
 
   // ground below the horizon across the full width, so the sky
@@ -289,13 +331,13 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
     ctx.lineTo(x, topY);
     ctx.lineTo(x + inward * armLen, topY);
     ctx.stroke();
-    // lamp glow: soft halo + bright core, stronger when near
+    // lamp glow: faint halo + warm core, stronger when near
     const headX = x + inward * armLen;
-    ctx.fillStyle = "rgba(255, 214, 150, " + (0.16 * sd).toFixed(2) + ")";
+    ctx.fillStyle = "rgba(255, 196, 120, " + (0.09 * sd).toFixed(2) + ")";
     ctx.beginPath();
-    ctx.arc(headX, topY, 4 + 16 * sd, 0, Math.PI * 2);
+    ctx.arc(headX, topY, 3 + 10 * sd, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "rgba(255, 230, 180, " + (0.35 + 0.45 * sd).toFixed(2) + ")";
+    ctx.fillStyle = "rgba(255, 216, 160, " + (0.3 + 0.4 * sd).toFixed(2) + ")";
     ctx.beginPath();
     ctx.arc(headX, topY, 1.5 + 4 * sd, 0, Math.PI * 2);
     ctx.fill();
@@ -309,22 +351,22 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
     ctx.moveTo(x, y);
     ctx.lineTo(x, y - trunkH);
     ctx.stroke();
-    ctx.fillStyle = "rgba(14, 32, 22, 0.95)";
-    const blobs = [
-      [0, -trunkH - r * 0.55, r],
-      [-r * 0.55, -trunkH - r * 0.25, r * 0.7],
-      [r * 0.55, -trunkH - r * 0.3, r * 0.75]
-    ];
-    for (const [dx, dy, br] of blobs) {
+    // irregular canopy: seeded overlapping blobs of two dark greens,
+    // instead of three symmetric lollipop circles
+    for (let i = 0; i < 5; i++) {
+      const dx = Math.sin(obj.seed + i * 3.7) * r * 0.62;
+      const dy = -trunkH - r * (0.3 + 0.22 * (i % 3)) + Math.cos(obj.seed * 1.3 + i * 2.9) * r * 0.18;
+      const br = r * (0.38 + 0.3 * Math.abs(Math.sin(obj.seed * 2.1 + i * 5.3)));
+      ctx.fillStyle = i % 2 ? "rgba(12, 26, 18, 0.95)" : "rgba(17, 36, 24, 0.95)";
       ctx.beginPath();
-      ctx.arc(x + dx * Math.sin(obj.seed), y + dy, br, 0, Math.PI * 2);
+      ctx.arc(x + dx, y + dy, br, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 }
 
 function drawRoadside(ctx, ws, w, h) {
-  const g = roadGeometry(w, h);
+  const g = roadGeometry(w, h, ws.laneX ?? 0);
   const viewDist = 200;
   const visible = [];
   for (const obj of ws.roadside) {
@@ -385,7 +427,7 @@ function drawStopShelter(ctx, g, h, stop, sd) {
 }
 
 function drawWetSurface(ctx, ws, w, h) {
-  const g = roadGeometry(w, h);
+  const g = roadGeometry(w, h, ws.laneX ?? 0);
 
   ctx.lineWidth = 1;
   for (const s of ws.wetStreaks) {
@@ -410,8 +452,8 @@ function drawWetSurface(ctx, ws, w, h) {
   }
 }
 
-function drawHeadlightReflections(ctx, w, h) {
-  const g = roadGeometry(w, h);
+function drawHeadlightReflections(ctx, ws, w, h) {
+  const g = roadGeometry(w, h, ws.laneX ?? 0);
   const { horizon } = g;
   // reflections on the wet road surface: keep the streaks below the
   // horizon and inside the road (previously drawn from the top
@@ -479,6 +521,17 @@ function drawWipers(ctx, ws, w, h) {
   }
 }
 
+function drawVignette(ctx, w, h) {
+  // gentle photographic falloff toward the corners; flattens the
+  // "vector shapes on a gradient" look of the bare scene
+  const g = ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.42, w / 2, h * 0.45, Math.max(w, h) * 0.78);
+  g.addColorStop(0, "rgba(0, 0, 0, 0)");
+  g.addColorStop(0.62, "rgba(0, 0, 0, 0)");
+  g.addColorStop(1, "rgba(0, 0, 0, 0.36)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
 export function renderWindshield(ctx, ws) {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
@@ -491,9 +544,10 @@ export function renderWindshield(ctx, ws) {
   drawCity(ctx, ws, w, h);
   drawRoad(ctx, ws, w, h);
   drawWetSurface(ctx, ws, w, h);
-  drawHeadlightReflections(ctx, w, h);
+  drawHeadlightReflections(ctx, ws, w, h);
   drawRoadside(ctx, ws, w, h);
   drawRain(ctx, ws, w, h);
+  drawVignette(ctx, w, h);
   if (ws.wiper.on) {
     drawWipers(ctx, ws, w, h);
   }

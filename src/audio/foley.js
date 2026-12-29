@@ -195,10 +195,13 @@ function ensureFoleyNodes(foley) {
 export function createFoley() {
   return {
     _nodes: null,
-    setEngine(on) {
+    setEngine(on, speedKmh = 0) {
       const n = ensureFoleyNodes(this);
       if (!n) return;
       n.engine.gain.gain.setTargetAtTime(on ? 0.5 : 0, n.ctx.currentTime, 0.15);
+      // engine note rises with road speed instead of droning at 46 Hz
+      const hz = 42 + Math.min(Math.max(0, speedKmh), 180) * 0.55;
+      n.engine.osc.frequency.setTargetAtTime(on ? hz : 42, n.ctx.currentTime, 0.1);
     },
     setRainIntensity(v) {
       const n = ensureFoleyNodes(this);

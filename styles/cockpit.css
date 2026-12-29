@@ -2,7 +2,7 @@
   --night: #05070c;
   --glass: rgba(255, 255, 255, 0.08);
   --glass-edge: rgba(255, 255, 255, 0.25);
-  --amber-glow: rgba(255, 184, 77, 0.65);
+  --amber-glow: rgba(201, 164, 102, 0.55);
   --green-glow: rgba(125, 255, 155, 0.65);
   --ink: #eaf1ff;
 }
@@ -84,7 +84,7 @@ body {
   background: var(--glass);
   border: 1px solid var(--amber-glow);
   border-radius: 16px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), 0 0 14px rgba(255, 184, 77, 0.35);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   pointer-events: none;

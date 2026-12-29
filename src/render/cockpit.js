@@ -4,14 +4,19 @@ export function createTactileButton(id, label) {
   return { id, label, pressed: false, flashUntil: 0 };
 }
 
+export const SPEEDO_MAX_KMH = 160; // gauge full-scale (not a speed limit)
+export const LANE_LIMIT_M = 3.2; // how far off-centre the bus can steer
+
 export function createCockpit() {
   return {
-    speed: 0,
+    speed: 0, // km/h, no governor: whatever the engine/drag balance gives
     rpm: 0,
     fuel: 100,
     brakePressed: false,
     sway: 0,
     swayTarget: 0,
+    steer: 0, // -1 left .. 1 right, smoothed
+    laneX: 0, // lateral position on the road, meters from centre
     doorsTarget: 0, // 0 = closed, 1 = open (set by the stop logic in main)
     doorAmount: 0, // animated position of the door leaves
     buttons: BUTTON_IDS.map((id) => createTactileButton(id, id))
@@ -37,24 +42,39 @@ export function updateTactileFeedback(cockpit, now) {
 export function updateCockpit(cockpit, dt, input) {
   const throttle = Boolean(input && input.throttle);
   const brake = Boolean(input && input.brake);
+  const left = Boolean(input && input.left);
+  const right = Boolean(input && input.right);
 
+  // Longitudinal model in km/h per second. No speed governor: under
+  // throttle the engine pulls hardest at low speed and the pull fades
+  // as drag rises (balance point ~170 km/h, far past the dial). The
+  // old model chased a hard 40 km/h target, which felt capped/slow.
   if (brake) {
     // brake wins if both pedals are held
-    const k = Math.min(1, dt * 6);
-    cockpit.speed += (0 - cockpit.speed) * k;
+    cockpit.speed = Math.max(0, cockpit.speed - 42 * dt);
   } else if (throttle) {
-    const target = 40;
-    const k = Math.min(1, dt * 4);
-    cockpit.speed += (target - cockpit.speed) * k;
+    const pull = 19 * Math.max(0, 1 - cockpit.speed / 175);
+    cockpit.speed += pull * dt;
   } else {
-    // coasting: drag bleeds speed off instead of holding it forever
-    const k = Math.min(1, dt * 0.8);
-    cockpit.speed += (0 - cockpit.speed) * k;
+    // coasting: engine braking + drag bleed speed off
+    cockpit.speed = Math.max(0, cockpit.speed - (2.5 + cockpit.speed * 0.06) * dt);
   }
 
+  // steering: smooth the input, lateral move scales with road speed
+  // (you cannot change lanes standing still)
+  const steerTarget = (right ? 1 : 0) - (left ? 1 : 0);
+  cockpit.steer = (cockpit.steer ?? 0) + (steerTarget - (cockpit.steer ?? 0)) * Math.min(1, dt * 7);
+  const speedMs = cockpit.speed / 3.6;
+  cockpit.laneX = Math.max(
+    -LANE_LIMIT_M,
+    Math.min(LANE_LIMIT_M, (cockpit.laneX ?? 0) + cockpit.steer * speedMs * dt * 0.38)
+  );
+
   const rpmTarget = throttle
-    ? (cockpit.speed / 40) * 2400
-    : (cockpit.speed / 40) * 800;
+    ? Math.min(2600, 750 + cockpit.speed * 11)
+    : cockpit.speed > 1
+      ? Math.min(1500, 650 + cockpit.speed * 5)
+      : 0;
   const rpmK = Math.min(1, dt * 5);
   cockpit.rpm += (rpmTarget - cockpit.rpm) * rpmK;
 
@@ -95,20 +115,43 @@ function roundRectPath(ctx, x, y, w, h, r) {
 
 function drawHalfGauge(ctx, cx, cy, r, fraction, color) {
   fraction = Math.max(0, Math.min(1, fraction));
-  // upper semicircle (dome) from left (PI) over the top to right (2PI).
-  // The previous -PI/2..PI/2 range drew the right-hand semicircle,
-  // which looked like a sideways bracket with the needle at the top.
+  // Instrument-style dial: thin track, tick marks, and a needle —
+  // instead of the thick glowing progress-ring arcs, which read as
+  // generic game/concept UI rather than a bus dashboard.
   ctx.beginPath();
   ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.lineWidth = 2;
   ctx.stroke();
+
+  ctx.strokeStyle = "rgba(226, 232, 244, 0.55)";
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i <= 4; i++) {
+    const a = Math.PI + (i / 4) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - 8), cy + Math.sin(a) * (r - 8));
+    ctx.lineTo(cx + Math.cos(a) * (r - 2), cy + Math.sin(a) * (r - 2));
+    ctx.stroke();
+  }
+
   const endAngle = Math.PI + fraction * Math.PI;
   ctx.beginPath();
   ctx.arc(cx, cy, r, Math.PI, endAngle);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 6;
+  ctx.lineWidth = 2.5;
   ctx.stroke();
+
+  // needle
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(endAngle) * (r - 10), cy + Math.sin(endAngle) * (r - 10));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 // Bus interior framing the windshield view: header + rear-view
@@ -222,11 +265,11 @@ function drawDoor(ctx, w, bandY, cockpit) {
   const moving = Math.abs((cockpit.doorsTarget ?? 0) - amount) > 0.01;
   ctx.beginPath();
   ctx.arc(doorX + doorW / 2, doorTop - 10, 4, 0, Math.PI * 2);
-  ctx.fillStyle = moving || amount > 0.01 ? "rgba(255, 184, 77, 0.95)" : "rgba(125, 255, 155, 0.8)";
+  ctx.fillStyle = moving || amount > 0.01 ? "rgba(203, 164, 102, 0.95)" : "rgba(150, 176, 146, 0.85)";
   ctx.fill();
 }
 
-function drawSteeringWheel(ctx, cx, cy, r) {
+function drawSteeringWheel(ctx, cx, cy, r, rotation = 0) {
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.strokeStyle = "#11151f";
@@ -237,29 +280,33 @@ function drawSteeringWheel(ctx, cx, cy, r) {
   ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = 2;
   ctx.stroke();
-  // spokes
+  // spokes + hub rotate with steering input
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotation);
   ctx.strokeStyle = "#1a2130";
   ctx.lineWidth = 7;
   ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(cx - r + 4, cy + 2);
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(cx + r - 4, cy + 2);
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(cx, cy + r - 4);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-r + 4, 2);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(r - 4, 2);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, r - 4);
   ctx.stroke();
   // hub
   ctx.beginPath();
-  ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
   ctx.fillStyle = "#1b2231";
   ctx.fill();
   ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255, 184, 77, 0.9)";
+  ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(203, 164, 102, 0.9)";
   ctx.fill();
+  ctx.restore();
 }
 
 export function renderCockpit(ctx, cockpit) {
@@ -276,8 +323,15 @@ export function renderCockpit(ctx, cockpit) {
   // interior framing first, so the dashboard band overlaps its base
   drawInteriorFrame(ctx, w, bandY, cockpit);
 
-  ctx.fillStyle = "rgba(4, 6, 12, 0.88)";
+  const dashGrad = ctx.createLinearGradient(0, bandY, 0, h);
+  dashGrad.addColorStop(0, "rgba(16, 20, 29, 0.92)");
+  dashGrad.addColorStop(0.25, "rgba(9, 12, 19, 0.9)");
+  dashGrad.addColorStop(1, "rgba(5, 7, 11, 0.94)");
+  ctx.fillStyle = dashGrad;
   ctx.fillRect(0, bandY, w, bandH);
+  // padded dash brow: a lighter strip along the top edge of the band
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  ctx.fillRect(0, bandY, w, 10);
   ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -288,6 +342,22 @@ export function renderCockpit(ctx, cockpit) {
   ctx.fillStyle = "#eaf1ff";
   ctx.font = "16px system-ui, sans-serif";
   ctx.fillText("cockpit", 24, bandY + 30);
+
+  // dash vent with slats, left of the wheel
+  roundRectPath(ctx, 24, bandY + 44, 104, 32, 6);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+  for (let i = 0; i < 3; i++) {
+    const ventY = bandY + 52 + i * 8;
+    ctx.beginPath();
+    ctx.moveTo(32, ventY);
+    ctx.lineTo(120, ventY);
+    ctx.stroke();
+  }
 
   const gaugeY = bandY + Math.min(88, bandH * 0.46);
   const speedX = Math.max(110, w / 2 - 130);
@@ -303,16 +373,16 @@ export function renderCockpit(ctx, cockpit) {
   ctx.stroke();
 
   // steering wheel, left of the cluster, rising from behind the dash
-  drawSteeringWheel(ctx, Math.max(120, speedX - 190), bandY + 64, 47);
+  drawSteeringWheel(ctx, Math.max(120, speedX - 190), bandY + 64, 47, (cockpit.steer ?? 0) * 0.9);
 
-  // speed gauge, amber backlight
-  drawHalfGauge(ctx, speedX, gaugeY, 44, Math.min(1, cockpit.speed / 40), "rgba(255, 184, 77, 0.9)");
-  // rpm gauge, green backlight
-  drawHalfGauge(ctx, rpmX, gaugeY, 44, Math.min(1, cockpit.rpm / 2400), "rgba(125, 255, 155, 0.9)");
+  // speed gauge, warm cream dial (full-scale is the dial, not a limit)
+  drawHalfGauge(ctx, speedX, gaugeY, 44, Math.min(1, cockpit.speed / SPEEDO_MAX_KMH), "rgba(203, 164, 102, 0.95)");
+  // rpm gauge, muted sage dial
+  drawHalfGauge(ctx, rpmX, gaugeY, 44, Math.min(1, cockpit.rpm / 2400), "rgba(150, 176, 146, 0.95)");
   // brake lamp
   ctx.beginPath();
   ctx.arc(brakeX, gaugeY, 14, 0, Math.PI * 2);
-  ctx.fillStyle = cockpit.brakePressed ? "rgba(255, 80, 80, 0.9)" : "rgba(255, 255, 255, 0.15)";
+  ctx.fillStyle = cockpit.brakePressed ? "rgba(194, 96, 84, 0.95)" : "rgba(255, 255, 255, 0.15)";
   ctx.fill();
 
   // value labels under the gauges/lamp (previously unlabelled arcs)
@@ -337,7 +407,7 @@ export function renderCockpit(ctx, cockpit) {
   const fuelW = Math.max(0, Math.min(200, Math.round((cockpit.fuel / 100) * 200)));
   if (fuelW > 0) {
     roundRectPath(ctx, fuelX, fuelY, Math.max(fuelW, 10), 10, 5);
-    ctx.fillStyle = "rgba(255, 184, 77, 0.9)";
+    ctx.fillStyle = "rgba(203, 164, 102, 0.9)";
     ctx.fill();
   }
 
@@ -346,7 +416,7 @@ export function renderCockpit(ctx, cockpit) {
   let pillY = bandY + 28;
   for (const btn of cockpit.buttons) {
     roundRectPath(ctx, buttonsX, pillY, 124, 22, 11);
-    ctx.fillStyle = btn.pressed ? "rgba(255, 184, 77, 0.45)" : "rgba(255, 255, 255, 0.08)";
+    ctx.fillStyle = btn.pressed ? "rgba(203, 164, 102, 0.4)" : "rgba(255, 255, 255, 0.08)";
     ctx.fill();
     ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
     ctx.lineWidth = 1;

@@ -37,6 +37,10 @@ const KEYMAP = {
   ArrowUp: "throttle",
   KeyS: "brake",
   ArrowDown: "brake",
+  KeyA: "left",
+  ArrowLeft: "left",
+  KeyD: "right",
+  ArrowRight: "right",
   KeyF: "wipers",
   KeyR: "rain"
 };
@@ -49,7 +53,7 @@ const game = {
   lastTime: 0,
   time: 0,
   dt: 0,
-  input: { throttle: false, brake: false, wipers: false, rain: false },
+  input: { throttle: false, brake: false, left: false, right: false, wipers: false, rain: false },
   keys: new Set(),
   route: null,
   cockpit: null,
@@ -60,7 +64,7 @@ const game = {
   fpsWindowStart: null
 };
 
-let prevInput = { throttle: false, brake: false, wipers: false, rain: false };
+let prevInput = { throttle: false, brake: false, left: false, right: false, wipers: false, rain: false };
 
 function resize() {
   canvas.width = window.innerWidth;
@@ -95,6 +99,8 @@ function onKeyUp(event) {
 function applyInput() {
   game.input.throttle = game.keys.has("KeyW") || game.keys.has("ArrowUp");
   game.input.brake = game.keys.has("KeyS") || game.keys.has("ArrowDown");
+  game.input.left = game.keys.has("KeyA") || game.keys.has("ArrowLeft");
+  game.input.right = game.keys.has("KeyD") || game.keys.has("ArrowRight");
   game.input.wipers = game.keys.has("KeyF");
   game.input.rain = game.keys.has("KeyR");
 
@@ -114,6 +120,8 @@ function applyInput() {
   prevInput = {
     throttle: game.input.throttle,
     brake: game.input.brake,
+    left: game.input.left,
+    right: game.input.right,
     wipers: game.input.wipers,
     rain: game.input.rain
   };
@@ -135,6 +143,8 @@ function restartRoute() {
     game.cockpit.speed = 0;
     game.cockpit.rpm = 0;
     game.cockpit.fuel = 100;
+    game.cockpit.steer = 0;
+    game.cockpit.laneX = 0;
     game.cockpit.doorsTarget = 0;
     game.cockpit.doorAmount = 0;
   }
@@ -169,7 +179,7 @@ function updateRoute() {
   const dist = stop.z - game.windshield.distance;
   const speed = game.cockpit ? game.cockpit.speed : 0;
 
-  if (dist < 25 && dist > -8 && speed < 2.5) {
+  if (dist < 35 && dist > -12 && speed < 2.5) {
     routeState.dwelling = true;
     routeState.dwellEndsAt = game.time + 5;
     routeState.served++;
@@ -178,7 +188,7 @@ function updateRoute() {
       game.foley.stopBell();
       game.foley.pneumaticDoors();
     }
-  } else if (dist <= -8) {
+  } else if (dist <= -12) {
     routeState.missed++;
     routeState.nextIndex++;
     routeState.notice = "missed stop — " + stop.name;
@@ -209,7 +219,7 @@ function updateRouteHud(force = false) {
     prompt = "end of the line — press t to run it again";
   } else if (game.time < routeState.noticeUntil) {
     prompt = routeState.notice;
-  } else if (dist < 90 && dist >= -8) {
+  } else if (dist < 140 && dist >= -12) {
     prompt = stop.name + " — brake to a stop at the shelter";
   }
 
@@ -229,7 +239,7 @@ function update(dt) {
   // while dwelling at a stop the bus stays put with the brake on,
   // whatever the pedals say
   const effectiveInput = routeState.dwelling
-    ? { throttle: false, brake: true, wipers: game.input.wipers, rain: game.input.rain }
+    ? { throttle: false, brake: true, left: false, right: false, wipers: game.input.wipers, rain: game.input.rain }
     : game.input;
 
   if (game.cockpit) {
@@ -240,6 +250,7 @@ function update(dt) {
   if (game.windshield) {
     game.windshield.wiper.on = game.input.wipers;
     game.windshield.rain.intensity = game.input.rain ? 1 : 0.35;
+    game.windshield.laneX = game.cockpit ? (game.cockpit.laneX ?? 0) : 0;
     updateWindshield(game.windshield, dt, game.cockpit ? game.cockpit.speed : 0);
   }
 
@@ -247,7 +258,7 @@ function update(dt) {
 
   if (game.foley) {
     const engineOn = effectiveInput.throttle || (game.cockpit && game.cockpit.speed > 0);
-    game.foley.setEngine(engineOn);
+    game.foley.setEngine(engineOn, game.cockpit ? game.cockpit.speed : 0);
     game.foley.setRainIntensity(game.input.rain ? 0.9 : 0.25);
   }
 }
