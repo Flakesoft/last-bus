@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>last bus</title>
+    <link rel="stylesheet" href="styles/cockpit.css" />
+  </head>
+  <body>
+    <div id="hud" class="hud">
+      <section class="panel panel-gauges">
+        <h1>last bus</h1>
+        <p class="hud-sub">novi sad night line 18a</p>
+        <div class="hud-row"><span>route</span><span>18a / last line of the night</span></div>
+        <div class="hud-row"><span>clock</span><span id="clock">--:--:--</span></div>
+        <div class="hud-row"><span>fps</span><span id="fps">--</span></div>
+      </section>
+      <section class="panel panel-windshield">
+        <h2>windshield</h2>
+        <p class="hud-sub">perspective night road</p>
+      </section>
+      <section class="panel panel-buttons">
+        <h2>controls</h2>
+        <p class="hud-sub">w throttle, s brake, f wipers, r rain</p>
+      </section>
+    </div>
+    <canvas id="game-canvas" aria-label="game canvas"></canvas>
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
