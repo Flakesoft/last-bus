@@ -1,9 +1,9 @@
-// Eye-level horizon as a fraction of screen height. Lowered from
-// 0.45 to 0.50 (camera dropped toward driver eye height): the road
-// now fills the lower half and widens aggressively toward the
-// viewer, so lane position and lane changes read at a glance
-// instead of the previous high, detached vantage.
-const HORIZON_FRAC = 0.5;
+// Eye-level horizon as a fraction of screen height. Dropped from
+// 0.50 to 0.40 (camera lowered to seated driver height, looking
+// slightly down over the dash): the near road fills the bottom of
+// the windshield and roadside objects loom past the glass instead
+// of being surveyed from above.
+const HORIZON_FRAC = 0.4;
 
 function mod(value, span) {
   let m = value % span;
@@ -423,8 +423,8 @@ function drawRoad(ctx, ws, w, h) {
     for (let rel = startRel; rel > -bCycle; rel -= bCycle) {
       const depthNear = perspectiveDepth(Math.max(0, rel));
       const depthFar = perspectiveDepth(rel + bCycle);
-      const hNear = 3 + 34 * depthNear;
-      const hFar = 3 + 34 * depthFar;
+      const hNear = 4 + 62 * depthNear;
+      const hFar = 4 + 62 * depthFar;
       const [brnX, brnY] = roadPoint(g, h, 0.535, depthNear);
       const [brfX, brfY] = roadPoint(g, h, 0.535, depthFar);
       const [blnX, blnY] = roadPoint(g, h, 0.465, depthNear);
@@ -522,7 +522,7 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
   }
 
   if (obj.type === "lamp") {
-    const poleH = 20 + 170 * Math.pow(sd, 1.1);
+    const poleH = 24 + 230 * Math.pow(sd, 1.1);
     const inward = obj.frac < 0.5 ? 1 : -1;
     const armLen = 4 + 26 * sd;
     const topY = y - poleH;
@@ -558,8 +558,8 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
     ctx.fill();
   } else {
     // tree: visible trunk with branches, tree pit, seeded canopy
-    const trunkH = 12 + 78 * Math.pow(sd, 1.15);
-    const r = 10 + 68 * Math.pow(sd, 1.15);
+    const trunkH = 14 + 96 * Math.pow(sd, 1.15);
+    const r = 12 + 88 * Math.pow(sd, 1.15);
     contactShadow(x, y, r * 0.85, 0.32);
     // tree pit in the pavement
     ctx.fillStyle = "#070907";
@@ -595,8 +595,8 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
 // with cornice, seeded lit/unlit windows, a darker ground floor,
 // and a warm doorway. Seeded per building so it is stable per frame.
 function drawFrontageBuilding(ctx, x, y, sd, seed, fract) {
-  const bw = 26 + 150 * Math.pow(sd, 1.2);
-  const bh = 34 + 230 * Math.pow(sd, 1.25);
+  const bw = 30 + 190 * Math.pow(sd, 1.2);
+  const bh = 40 + 380 * Math.pow(sd, 1.25);
   const bx = x - bw / 2;
   const by = y - bh;
 
@@ -652,7 +652,7 @@ function drawOncomingCars(ctx, ws, w, h) {
   for (const { car, rel } of visible) {
     const sd = perspectiveDepth(Math.max(0, rel));
     const [x, y] = roadPoint(g, h, car.frac, sd);
-    const carW = 16 + 78 * Math.pow(sd, 1.1);
+    const carW = 20 + 120 * Math.pow(sd, 1.1);
     const carH = carW * 0.52;
     const tone = tones[Math.floor(Math.abs(Math.sin(car.seed * 7.3)) * tones.length) % tones.length];
 

@@ -165,24 +165,25 @@ function drawInteriorFrame(ctx, w, bandY, cockpit) {
   const h = ctx.canvas.height;
   ctx.fillStyle = "rgba(8, 11, 18, 0.96)";
 
-  // header across the top
-  ctx.fillRect(0, 0, w, 44);
+  // header across the top (thicker/deeper: the cab should enclose
+  // the view, not frame it from a distance)
+  ctx.fillRect(0, 0, w, 54);
   ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
-  ctx.fillRect(0, 44, w, 1);
+  ctx.fillRect(0, 54, w, 1);
 
   // A-pillars, tapering toward the top corners
   ctx.fillStyle = "rgba(8, 11, 18, 0.96)";
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(56, 0);
-  ctx.lineTo(122, bandY);
+  ctx.lineTo(72, 0);
+  ctx.lineTo(158, bandY);
   ctx.lineTo(0, bandY + 30);
   ctx.closePath();
   ctx.fill();
   ctx.beginPath();
   ctx.moveTo(w, 0);
-  ctx.lineTo(w - 56, 0);
-  ctx.lineTo(w - 122, bandY);
+  ctx.lineTo(w - 72, 0);
+  ctx.lineTo(w - 158, bandY);
   ctx.lineTo(w, bandY + 30);
   ctx.closePath();
   ctx.fill();
@@ -190,33 +191,33 @@ function drawInteriorFrame(ctx, w, bandY, cockpit) {
   ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(56, 2);
-  ctx.lineTo(122, bandY);
+  ctx.moveTo(72, 2);
+  ctx.lineTo(158, bandY);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(w - 56, 2);
-  ctx.lineTo(w - 122, bandY);
+  ctx.moveTo(w - 72, 2);
+  ctx.lineTo(w - 158, bandY);
   ctx.stroke();
 
   // rear-view mirror hanging from the header
-  const mirrorW = 156;
+  const mirrorW = 190;
   const mirrorX = w / 2 - mirrorW / 2;
   ctx.fillStyle = "#0a0d14";
-  ctx.fillRect(w / 2 - 3, 44, 6, 14);
-  const mirrorGrad = ctx.createLinearGradient(mirrorX, 58, mirrorX, 98);
+  ctx.fillRect(w / 2 - 3, 54, 6, 12);
+  const mirrorGrad = ctx.createLinearGradient(mirrorX, 66, mirrorX, 118);
   mirrorGrad.addColorStop(0, "#232f47");
   mirrorGrad.addColorStop(1, "#141c2c");
-  roundRectPath(ctx, mirrorX, 58, mirrorW, 40, 9);
+  roundRectPath(ctx, mirrorX, 66, mirrorW, 52, 9);
   ctx.fillStyle = mirrorGrad;
   ctx.fill();
   ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
   ctx.stroke();
   ctx.strokeStyle = "rgba(220, 235, 255, 0.14)";
   ctx.beginPath();
-  ctx.moveTo(mirrorX + 18, 92);
-  ctx.lineTo(mirrorX + 62, 64);
-  ctx.moveTo(mirrorX + 58, 94);
-  ctx.lineTo(mirrorX + 96, 68);
+  ctx.moveTo(mirrorX + 22, 112);
+  ctx.lineTo(mirrorX + 76, 74);
+  ctx.moveTo(mirrorX + 70, 114);
+  ctx.lineTo(mirrorX + 116, 78);
   ctx.stroke();
 
   drawDoor(ctx, w, bandY, cockpit);
@@ -321,7 +322,7 @@ export function renderCockpit(ctx, cockpit) {
   // The previous version filled the whole canvas with an opaque panel
   // (hiding the windshield pass drawn before it) and placed the third
   // button label below that panel's bottom edge.
-  const bandH = Math.min(190, Math.max(120, h * 0.28));
+  const bandH = Math.min(150, Math.max(110, h * 0.19));
   const bandY = h - bandH;
 
   // interior framing first, so the dashboard band overlaps its base
@@ -377,7 +378,7 @@ export function renderCockpit(ctx, cockpit) {
   ctx.stroke();
 
   // steering wheel, left of the cluster, rising from behind the dash
-  drawSteeringWheel(ctx, Math.max(120, speedX - 190), bandY + 64, 47, (cockpit.steer ?? 0) * 0.9);
+  drawSteeringWheel(ctx, Math.max(120, speedX - 190), bandY + 80, 64, (cockpit.steer ?? 0) * 0.9);
 
   // speed gauge, warm cream dial (full-scale is the dial, not a limit)
   drawHalfGauge(ctx, speedX, gaugeY, 44, Math.min(1, cockpit.speed / SPEEDO_MAX_KMH), "rgba(203, 164, 102, 0.95)");
