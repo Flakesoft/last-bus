@@ -5,7 +5,11 @@ export function createTactileButton(id, label) {
 }
 
 export const SPEEDO_MAX_KMH = 160; // gauge full-scale (not a speed limit)
-export const LANE_LIMIT_M = 3.2; // how far off-centre the bus can steer
+// Lateral travel is confined to the bus's own carriageway (right of
+// the centre median, which spans roughly -0.6..0.6 m): two lanes to
+// switch between, barrier stops you crossing into oncoming traffic.
+export const LANE_MIN_M = 0.9;
+export const LANE_MAX_M = 3.9;
 
 export function createCockpit() {
   return {
@@ -16,7 +20,7 @@ export function createCockpit() {
     sway: 0,
     swayTarget: 0,
     steer: 0, // -1 left .. 1 right, smoothed
-    laneX: 0, // lateral position on the road, meters from centre
+    laneX: 1.7, // lateral position in own carriageway (inner lane centre)
     doorsTarget: 0, // 0 = closed, 1 = open (set by the stop logic in main)
     doorAmount: 0, // animated position of the door leaves
     buttons: BUTTON_IDS.map((id) => createTactileButton(id, id))
@@ -66,8 +70,8 @@ export function updateCockpit(cockpit, dt, input) {
   cockpit.steer = (cockpit.steer ?? 0) + (steerTarget - (cockpit.steer ?? 0)) * Math.min(1, dt * 7);
   const speedMs = cockpit.speed / 3.6;
   cockpit.laneX = Math.max(
-    -LANE_LIMIT_M,
-    Math.min(LANE_LIMIT_M, (cockpit.laneX ?? 0) + cockpit.steer * speedMs * dt * 0.38)
+    LANE_MIN_M,
+    Math.min(LANE_MAX_M, (cockpit.laneX ?? 1.7) + cockpit.steer * speedMs * dt * 0.22)
   );
 
   const rpmTarget = throttle

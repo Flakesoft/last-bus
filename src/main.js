@@ -144,7 +144,7 @@ function restartRoute() {
     game.cockpit.rpm = 0;
     game.cockpit.fuel = 100;
     game.cockpit.steer = 0;
-    game.cockpit.laneX = 0;
+    game.cockpit.laneX = 1.7;
     game.cockpit.doorsTarget = 0;
     game.cockpit.doorAmount = 0;
   }

@@ -1,3 +1,10 @@
+// Eye-level horizon as a fraction of screen height. Lowered from
+// 0.45 to 0.50 (camera dropped toward driver eye height): the road
+// now fills the lower half and widens aggressively toward the
+// viewer, so lane position and lane changes read at a glance
+// instead of the previous high, detached vantage.
+const HORIZON_FRAC = 0.5;
+
 function mod(value, span) {
   let m = value % span;
   if (m < 0) m += span;
@@ -23,12 +30,15 @@ function createStars(count) {
   }));
 }
 
-function createCity(count) {
+function createCity() {
+  // A continuous skyline wall: buildings packed side by side with
+  // only a few pixels between them, generated until well past the
+  // widest expected viewport so no sky gaps open at the edges.
   const buildings = [];
   let x = -20;
-  for (let i = 0; i < count; i++) {
-    const w = 30 + Math.random() * 80;
-    const h = 30 + Math.random() * 110;
+  while (x < 2800) {
+    const w = 26 + Math.random() * 58;
+    const h = 26 + Math.random() * 120;
     const windows = [];
     for (let wy = h - 8; wy > 0; wy -= 12) {
       for (let wx = 4; wx < w - 6; wx += 14) {
@@ -43,7 +53,7 @@ function createCity(count) {
       antenna: Math.random() < 0.3,
       roofX: 0.15 + Math.random() * 0.6
     });
-    x += w + 4 + Math.random() * 24;
+    x += w + 1 + Math.random() * 6;
   }
   return buildings;
 }
@@ -65,27 +75,38 @@ function createWetStreaks(count) {
 // around the loop) drives its perspective size/position each frame,
 // so they stream past as the bus moves.
 function createRoadsideObjects() {
+  // Each side is its own stream of street frontage: runs of 2-4
+  // buildings shoulder-to-shoulder (small gaps), broken by short
+  // stretches of lamps and trees. That continuous built edge is
+  // what makes it read as a city street rather than a road through
+  // a park with occasional houses.
   const objects = [];
-  let z = 8;
-  while (z < 720) {
-    const side = Math.random() < 0.5 ? 0 : 1;
-    const roll = Math.random();
-    const type = roll < 0.3 ? "lamp" : roll < 0.6 ? "tree" : "building";
-    // lamps on the pavement edge, trees just behind it, buildings
-    // set back behind the verge with their facades to the street
+  const fracFor = (side, type) => {
     const offset =
-      type === "building" ? 0.5 + Math.random() * 0.1
+      type === "building" ? 0.52 + Math.random() * 0.08
       : type === "tree" ? 0.3 + Math.random() * 0.08
       : 0.14 + Math.random() * 0.06;
-    objects.push({
-      z,
-      frac: side === 0 ? -offset : 1 + offset,
-      type,
-      seed: Math.random() * Math.PI * 2
-    });
-    z += 10 + Math.random() * 14;
+    return side === 0 ? -offset : 1 + offset;
+  };
+  let loopLength = 750;
+  for (const side of [0, 1]) {
+    let z = 6 + side * 7;
+    while (z < 720) {
+      if (Math.random() < 0.62) {
+        const run = 2 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < run; i++) {
+          objects.push({ z, frac: fracFor(side, "building"), type: "building", seed: Math.random() * Math.PI * 2 });
+          z += 11 + Math.random() * 4;
+        }
+      } else {
+        const type = Math.random() < 0.5 ? "lamp" : "tree";
+        objects.push({ z, frac: fracFor(side, type), type, seed: Math.random() * Math.PI * 2 });
+        z += 9 + Math.random() * 10;
+      }
+    }
+    loopLength = Math.max(loopLength, z + 30);
   }
-  return { objects, loopLength: z + 30 };
+  return { objects, loopLength };
 }
 
 // How far down the screen (0 = horizon, 1 = at the bus) something
@@ -96,21 +117,35 @@ export function perspectiveDepth(relMeters) {
   return 1 / (1 + relMeters * 0.035);
 }
 
+// Oncoming traffic in the far carriageway. Each car has its own
+// world z moving opposite to the bus; when it passes, it respawns
+// far ahead. Mostly in the outer lane (their driving lane).
+function createOncomingCars() {
+  const laneFrac = () => (Math.random() < 0.75 ? 0.13 + Math.random() * 0.05 : 0.29 + Math.random() * 0.04);
+  return [70, 190, 320, 470].map((z) => ({
+    z,
+    frac: laneFrac(),
+    speedKmh: 38 + Math.random() * 30,
+    seed: Math.random() * 10
+  }));
+}
+
 export function createWindshield() {
   const roadside = createRoadsideObjects();
   return {
     time: 0,
     distance: 0, // odometer, meters driven
-    laneX: 0, // bus lateral position, meters from road centre (set by main)
+    laneX: 1.7, // bus lateral position (set by main from cockpit state)
     width: 0,
     height: 0,
     rain: { drops: createRainDrops(140), intensity: 1 },
     wiper: { on: false, angle: 0, maxAngle: Math.PI / 2, phase: 0 },
     stars: createStars(50),
-    city: createCity(24),
+    city: createCity(),
     wetStreaks: createWetStreaks(36),
     roadside: roadside.objects,
     roadsideLoop: roadside.loopLength,
+    oncoming: createOncomingCars(),
     stopShelters: [] // filled in by main.js from the route data: [{z, name}]
   };
 }
@@ -118,6 +153,16 @@ export function createWindshield() {
 export function updateWindshield(ws, dt, speedKmh = 0) {
   ws.time += dt;
   ws.distance += (speedKmh / 3.6) * dt;
+
+  for (const car of ws.oncoming || []) {
+    car.z -= (car.speedKmh / 3.6) * dt;
+    if (car.z - ws.distance < -30) {
+      car.z = ws.distance + 190 + Math.random() * 150;
+      car.speedKmh = 38 + Math.random() * 30;
+      car.frac = Math.random() < 0.75 ? 0.13 + Math.random() * 0.05 : 0.29 + Math.random() * 0.04;
+      car.seed = Math.random() * 10;
+    }
+  }
 
   const wiper = ws.wiper;
   if (wiper.on) {
@@ -132,7 +177,7 @@ export function updateWindshield(ws, dt, speedKmh = 0) {
 }
 
 function drawSky(ctx, w, h) {
-  const horizon = h * 0.45;
+  const horizon = h * HORIZON_FRAC;
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, "#06080d");
   g.addColorStop(0.55, "#0c1017");
@@ -149,7 +194,7 @@ function drawSky(ctx, w, h) {
 }
 
 function drawStars(ctx, ws, w, h) {
-  const horizon = h * 0.45;
+  const horizon = h * HORIZON_FRAC;
   for (const s of ws.stars) {
     const x = s.x * w;
     const y = s.y * h;
@@ -186,7 +231,7 @@ function drawMoon(ctx, w, h) {
 }
 
 function drawCity(ctx, ws, w, h) {
-  const horizon = h * 0.45;
+  const horizon = h * HORIZON_FRAC;
   for (const b of ws.city) {
     // light enough to separate the silhouette from the sky gradient,
     // otherwise only the lit windows are visible and they float in air
@@ -225,19 +270,18 @@ function drawCity(ctx, ws, w, h) {
 const ROAD_HALF_M = 4.5; // half the road width in world meters
 
 function roadGeometry(w, h, laneX = 0) {
-  const horizon = h * 0.45;
+  const horizon = h * HORIZON_FRAC;
   const vpX = w / 2;
   return {
     horizon,
     vpX,
     laneX,
-    // narrower road than before (was 0.06w..0.94w at the bottom):
-    // a single carriageway filling most of the screen read as a
-    // featureless slab, especially with the bus unable to steer
-    topLeft: vpX - w * 0.028,
-    topRight: vpX + w * 0.028,
-    botLeft: w * 0.22,
-    botRight: w * 0.78
+    // two-way carriageway (median at centre): wide and low from the
+    // dropped camera, so both directions and the barrier read clearly
+    topLeft: vpX - w * 0.02,
+    topRight: vpX + w * 0.02,
+    botLeft: w * 0.1,
+    botRight: w * 0.9
   };
 }
 
@@ -326,17 +370,24 @@ function drawRoad(ctx, ws, w, h) {
   grad.addColorStop(1, "#0a0e16");
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(g.topLeft, horizon);
-  ctx.lineTo(g.topRight, horizon);
-  ctx.lineTo(g.botRight, h);
-  ctx.lineTo(g.botLeft, h);
+  {
+    const [sx1, sy1] = roadPoint(g, h, 0, 0);
+    const [sx2, sy2] = roadPoint(g, h, 1, 0);
+    const [sx3, sy3] = roadPoint(g, h, 1, 1);
+    const [sx4, sy4] = roadPoint(g, h, 0, 1);
+    ctx.moveTo(sx1, sy1);
+    ctx.lineTo(sx2, sy2);
+    ctx.lineTo(sx3, sy3);
+    ctx.lineTo(sx4, sy4);
+  }
   ctx.closePath();
   ctx.fill();
 
-  // headlight pool on the asphalt ahead: a soft warm ellipse that
-  // grounds the foreground and ties the road surface to the bus
+  // headlight pool on the asphalt ahead of the bus's own lane: a
+  // soft warm ellipse that grounds the foreground
   {
-    const [poolX, poolY] = roadPoint(g, h, 0.5, 0.82);
+    const laneFrac = 0.5 + (ws.laneX ?? 1.7) / (2 * ROAD_HALF_M);
+    const [poolX, poolY] = roadPoint(g, h, laneFrac, 0.82);
     const widthAtPool = (g.topRight - g.topLeft) + ((g.botRight - g.botLeft) - (g.topRight - g.topLeft)) * 0.82;
     const rx = widthAtPool * 0.46;
     ctx.save();
@@ -350,6 +401,49 @@ function drawRoad(ctx, ws, w, h) {
     ctx.arc(0, 0, rx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  // centre median: concrete strip the barrier sits on, then the
+  // barrier wall itself in scrolling world segments (right face,
+  // top cap, shaded left face, amber reflectors), far to near
+  groundStrip(0.465, 0.535, 6, ["#1b1f26", "#171b21", "#1e222a"], true);
+  {
+    const bCycle = 6;
+    const bPhase = mod(ws.distance, bCycle);
+    const poly = (pts, fillStyle) => {
+      ctx.fillStyle = fillStyle;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fill();
+    };
+    const faceTones = ["#262b34", "#22272f", "#2a3038"];
+    const startRel = Math.floor((200 + bPhase) / bCycle) * bCycle - bPhase;
+    for (let rel = startRel; rel > -bCycle; rel -= bCycle) {
+      const depthNear = perspectiveDepth(Math.max(0, rel));
+      const depthFar = perspectiveDepth(rel + bCycle);
+      const hNear = 3 + 34 * depthNear;
+      const hFar = 3 + 34 * depthFar;
+      const [brnX, brnY] = roadPoint(g, h, 0.535, depthNear);
+      const [brfX, brfY] = roadPoint(g, h, 0.535, depthFar);
+      const [blnX, blnY] = roadPoint(g, h, 0.465, depthNear);
+      const [blfX, blfY] = roadPoint(g, h, 0.465, depthFar);
+      const trn = [brnX, brnY - hNear];
+      const trf = [brfX, brfY - hFar];
+      const tln = [blnX, blnY - hNear * 0.92];
+      const tlf = [blfX, blfY - hFar * 0.92];
+      const idx = Math.floor((ws.distance + rel) / bCycle);
+      poly([[brnX, brnY], [brfX, brfY], trf, trn], faceTones[Math.floor(hash01(idx * 3.1) * faceTones.length)]);
+      poly([tln, tlf, trf, trn], "#39404c");
+      poly([[blnX, blnY], [blfX, blfY], tlf, tln], "#191d24");
+      if (depthNear > 0.3) {
+        ctx.fillStyle = "rgba(232, 190, 120, 0.85)";
+        ctx.beginPath();
+        ctx.arc((trn[0] + trf[0]) / 2, (trn[1] + trf[1]) / 2 + hNear * 0.3, 1 + 2 * depthNear, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // curb edge highlights in world-space segments (width grows with
@@ -384,7 +478,9 @@ function drawRoad(ctx, ws, w, h) {
   const dashLen = 5;
   const viewDist = 170;
   const phase = mod(ws.distance, cycle);
-  for (const frac of [1 / 3, 0.5, 2 / 3]) {
+  // one divider per carriageway (between its two lanes); the
+  // median/barrier replaces the old centre dash line
+  for (const frac of [0.217, 0.783]) {
     for (let rel = -phase; rel < viewDist; rel += cycle) {
       if (rel + dashLen < 0) continue;
       const depthNear = perspectiveDepth(Math.max(0, rel));
@@ -545,6 +641,63 @@ function drawFrontageBuilding(ctx, x, y, sd, seed, fract) {
   }
 }
 
+function drawOncomingCars(ctx, ws, w, h) {
+  const g = roadGeometry(w, h, ws.laneX ?? 0);
+  const tones = ["#3a4149", "#4a3a3a", "#323c46", "#3d4438", "#2c2f36"];
+  const visible = (ws.oncoming || [])
+    .map((car) => ({ car, rel: car.z - ws.distance }))
+    .filter((v) => v.rel > -10 && v.rel < 200)
+    .sort((a, b) => b.rel - a.rel);
+
+  for (const { car, rel } of visible) {
+    const sd = perspectiveDepth(Math.max(0, rel));
+    const [x, y] = roadPoint(g, h, car.frac, sd);
+    const carW = 16 + 78 * Math.pow(sd, 1.1);
+    const carH = carW * 0.52;
+    const tone = tones[Math.floor(Math.abs(Math.sin(car.seed * 7.3)) * tones.length) % tones.length];
+
+    // headlight pool spilling toward the bus + contact shadow
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, 0.32);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.beginPath();
+    ctx.arc(0, 0, carW * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 214, 150, " + (0.05 + 0.09 * sd).toFixed(2) + ")";
+    ctx.beginPath();
+    ctx.arc(0, carW * 0.7, carW * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // body + cabin (front view, approaching)
+    ctx.fillStyle = tone;
+    ctx.fillRect(x - carW / 2, y - carH * 0.72, carW, carH * 0.72);
+    ctx.fillStyle = "#0d1218";
+    ctx.fillRect(x - carW * 0.32, y - carH, carW * 0.64, carH * 0.42);
+    // wheels
+    ctx.fillStyle = "#08090b";
+    ctx.fillRect(x - carW / 2 + carW * 0.04, y - carH * 0.2, carW * 0.16, carH * 0.2);
+    ctx.fillRect(x + carW / 2 - carW * 0.2, y - carH * 0.2, carW * 0.16, carH * 0.2);
+    // grille
+    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.fillRect(x - carW * 0.18, y - carH * 0.3, carW * 0.36, carH * 0.12);
+    // headlights: halo + core
+    for (const side of [-1, 1]) {
+      const hx = x + side * carW * 0.32;
+      const hy = y - carH * 0.44;
+      ctx.fillStyle = "rgba(255, 233, 187, 0.22)";
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2 + 7 * sd, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255, 240, 200, 0.95)";
+      ctx.beginPath();
+      ctx.arc(hx, hy, 1.2 + 3 * sd, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
 function drawRoadside(ctx, ws, w, h) {
   const g = roadGeometry(w, h, ws.laneX ?? 0);
   const viewDist = 200;
@@ -677,7 +830,7 @@ function drawRain(ctx, ws, w, h) {
 }
 
 function drawWipers(ctx, ws, w, h) {
-  const horizon = h * 0.45;
+  const horizon = h * HORIZON_FRAC;
   // Pivots at the bottom of the windshield (tucked behind the
   // dashboard band in the integrated view), blades sweeping the
   // road area. Previously the pivots floated mid-screen at the
@@ -704,7 +857,7 @@ function drawWipers(ctx, ws, w, h) {
 function drawVignette(ctx, w, h) {
   // gentle photographic falloff toward the corners; flattens the
   // "vector shapes on a gradient" look of the bare scene
-  const g = ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.42, w / 2, h * 0.45, Math.max(w, h) * 0.78);
+  const g = ctx.createRadialGradient(w / 2, h * HORIZON_FRAC, Math.min(w, h) * 0.42, w / 2, h * HORIZON_FRAC, Math.max(w, h) * 0.78);
   g.addColorStop(0, "rgba(0, 0, 0, 0)");
   g.addColorStop(0.62, "rgba(0, 0, 0, 0)");
   g.addColorStop(1, "rgba(0, 0, 0, 0.36)");
@@ -726,6 +879,7 @@ export function renderWindshield(ctx, ws) {
   drawWetSurface(ctx, ws, w, h);
   drawHeadlightReflections(ctx, ws, w, h);
   drawRoadside(ctx, ws, w, h);
+  drawOncomingCars(ctx, ws, w, h);
   drawRain(ctx, ws, w, h);
   drawVignette(ctx, w, h);
   if (ws.wiper.on) {
