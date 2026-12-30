@@ -69,10 +69,18 @@ function createRoadsideObjects() {
   let z = 8;
   while (z < 720) {
     const side = Math.random() < 0.5 ? 0 : 1;
+    const roll = Math.random();
+    const type = roll < 0.3 ? "lamp" : roll < 0.6 ? "tree" : "building";
+    // lamps on the pavement edge, trees just behind it, buildings
+    // set back behind the verge with their facades to the street
+    const offset =
+      type === "building" ? 0.5 + Math.random() * 0.1
+      : type === "tree" ? 0.3 + Math.random() * 0.08
+      : 0.14 + Math.random() * 0.06;
     objects.push({
       z,
-      frac: side === 0 ? -0.16 - Math.random() * 0.14 : 1.16 + Math.random() * 0.14,
-      type: Math.random() < 0.45 ? "lamp" : "tree",
+      frac: side === 0 ? -offset : 1 + offset,
+      type,
       seed: Math.random() * Math.PI * 2
     });
     z += 10 + Math.random() * 14;
@@ -199,7 +207,14 @@ function drawCity(ctx, ws, w, h) {
       ctx.fillStyle = "rgba(255, 190, 110, " + alpha.toFixed(2) + ")";
       ctx.fillRect(b.x + win.x, horizon - b.h + win.y, 4, 6);
     }
+    // shadowed base band where the facade meets the far street
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.fillRect(b.x, horizon - 6, b.w, 6);
   }
+  // the far street itself: a faint lit strip along the horizon that
+  // the skyline stands on, instead of a razor line against the void
+  ctx.fillStyle = "rgba(212, 182, 132, 0.08)";
+  ctx.fillRect(0, horizon, w, 2);
 }
 
 // Road geometry in perspective: narrow at the horizon (vanishing
@@ -241,18 +256,20 @@ function drawRoad(ctx, ws, w, h) {
   const g = roadGeometry(w, h, ws.laneX ?? 0);
   const { horizon } = g;
 
-  // ground below the horizon across the full width, so the sky
-  // gradient does not show through as blue blocks beside the road
-  ctx.fillStyle = "#06080f";
+  // ground below the horizon: a graded plane (not a flat void), so
+  // the horizon has atmospheric depth and objects sit on something
+  const groundGrad = ctx.createLinearGradient(0, horizon, 0, h);
+  groundGrad.addColorStop(0, "#10131a");
+  groundGrad.addColorStop(0.4, "#0a0c11");
+  groundGrad.addColorStop(1, "#05070a");
+  ctx.fillStyle = groundGrad;
   ctx.fillRect(0, horizon, w, h - horizon);
 
-  // sidewalks flanking the road, giving the roadside objects
-  // something to stand on and reinforcing the perspective
-  const quad = (f0, f1) => {
-    const [ax, ay] = roadPoint(g, h, f0, 0);
-    const [bx, by] = roadPoint(g, h, f1, 0);
-    const [cx, cy] = roadPoint(g, h, f1, 1);
-    const [dx, dy] = roadPoint(g, h, f0, 1);
+  const quadPoints = (f0, f1, depthNear, depthFar) => {
+    const [ax, ay] = roadPoint(g, h, f0, depthFar);
+    const [bx, by] = roadPoint(g, h, f1, depthFar);
+    const [cx, cy] = roadPoint(g, h, f1, depthNear);
+    const [dx, dy] = roadPoint(g, h, f0, depthNear);
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.lineTo(bx, by);
@@ -261,9 +278,46 @@ function drawRoad(ctx, ws, w, h) {
     ctx.closePath();
     ctx.fill();
   };
-  ctx.fillStyle = "#0c1018";
-  quad(-0.22, 0);
-  quad(1, 1.22);
+  const quad = (f0, f1) => quadPoints(f0, f1, 1, 0);
+
+  // Scrolling ground strips in world space: verge slabs and pavement
+  // slabs whose shade varies per slab (seeded by slab index) with
+  // dark seams. Moving ground texture is the strongest cue that the
+  // bus is travelling over a surface rather than floating above a
+  // black void (the previous full-depth sidewalk quads never moved).
+  const hash01 = (n) => {
+    const s = Math.sin(n * 127.1) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const groundStrip = (f0, f1, cycle, shades, seams) => {
+    const phase = mod(ws.distance, cycle);
+    for (let rel = -phase; rel < 200; rel += cycle) {
+      const depthNear = perspectiveDepth(Math.max(0, rel));
+      const depthFar = perspectiveDepth(rel + cycle);
+      const idx = Math.floor((ws.distance + rel) / cycle);
+      ctx.fillStyle = shades[Math.floor(hash01(idx + f0 * 31) * shades.length)];
+      quadPoints(f0, f1, depthNear, depthFar);
+      if (seams) {
+        const [sx1, sy1] = roadPoint(g, h, f0, depthNear);
+        const [sx2, sy2] = roadPoint(g, h, f1, depthNear);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+        ctx.lineWidth = Math.max(1, depthNear * 2);
+        ctx.beginPath();
+        ctx.moveTo(sx1, sy1);
+        ctx.lineTo(sx2, sy2);
+        ctx.stroke();
+      }
+    }
+  };
+  groundStrip(-0.9, -0.22, 7, ["#0b0d11", "#0d0f13", "#090b0e"], false);
+  groundStrip(1.22, 1.9, 7, ["#0b0d11", "#0d0f13", "#090b0e"], false);
+  groundStrip(-0.22, 0, 3, ["#161a22", "#12161e", "#181c24"], true);
+  groundStrip(1, 1.22, 3, ["#151922", "#12161e", "#171b23"], true);
+
+  // dark wet gutters between pavement and carriageway
+  ctx.fillStyle = "#05070a";
+  quad(-0.045, 0);
+  quad(1, 1.045);
 
   // road surface first, so the edge/dash strokes drawn afterwards
   // are not painted over by the fill
@@ -279,18 +333,47 @@ function drawRoad(ctx, ws, w, h) {
   ctx.closePath();
   ctx.fill();
 
-  // road edges converging to the vanishing point
+  // headlight pool on the asphalt ahead: a soft warm ellipse that
+  // grounds the foreground and ties the road surface to the bus
+  {
+    const [poolX, poolY] = roadPoint(g, h, 0.5, 0.82);
+    const widthAtPool = (g.topRight - g.topLeft) + ((g.botRight - g.botLeft) - (g.topRight - g.topLeft)) * 0.82;
+    const rx = widthAtPool * 0.46;
+    ctx.save();
+    ctx.translate(poolX, poolY);
+    ctx.scale(1, 0.34);
+    const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    pool.addColorStop(0, "rgba(255, 214, 150, 0.13)");
+    pool.addColorStop(1, "rgba(255, 214, 150, 0)");
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // curb edge highlights in world-space segments (width grows with
+  // depth), so the road/pavement boundary catches light in chunks
+  // instead of two perfect ruler lines
   ctx.lineCap = "butt";
-  ctx.strokeStyle = "rgba(170, 195, 230, 0.35)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(g.topLeft, horizon);
-  ctx.lineTo(g.botLeft, h);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(g.topRight, horizon);
-  ctx.lineTo(g.botRight, h);
-  ctx.stroke();
+  ctx.strokeStyle = "rgba(200, 205, 215, 0.28)";
+  {
+    const curbCycle = 14;
+    const curbPhase = mod(ws.distance, curbCycle);
+    for (const frac of [0, 1]) {
+      for (let rel = -curbPhase; rel < 200; rel += curbCycle) {
+        const depthNear = perspectiveDepth(Math.max(0, rel));
+        const depthFar = perspectiveDepth(rel + curbCycle);
+        const [x1, y1] = roadPoint(g, h, frac, depthNear);
+        const [x2, y2] = roadPoint(g, h, frac, depthFar);
+        ctx.lineWidth = Math.max(1, depthNear * 3);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+  }
 
   // Lane dashes in world space (5m dash, 7m gap), projected through
   // the same perspective curve as the roadside objects. Their phase
@@ -319,20 +402,56 @@ function drawRoad(ctx, ws, w, h) {
 
 function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
   const [x, y] = roadPoint(g, h, obj.frac, sd);
+
+  // soft contact shadow under everything: the single cheapest way
+  // to stop objects looking pasted/floating on the ground plane
+  const contactShadow = (cx, cy, rx, alpha = 0.38) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, 0.32);
+    ctx.fillStyle = "rgba(0, 0, 0, " + alpha + ")";
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  const fract = (n) => {
+    const s = Math.sin(n) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  if (obj.type === "building") {
+    drawFrontageBuilding(ctx, x, y, sd, obj.seed, fract);
+    return;
+  }
+
   if (obj.type === "lamp") {
     const poleH = 20 + 170 * Math.pow(sd, 1.1);
     const inward = obj.frac < 0.5 ? 1 : -1;
     const armLen = 4 + 26 * sd;
     const topY = y - poleH;
+    contactShadow(x, y, 4 + 14 * sd);
+    // pool of lamplight on the pavement under the head
+    const headX = x + inward * armLen;
+    ctx.save();
+    ctx.translate(headX, y);
+    ctx.scale(1, 0.32);
+    ctx.fillStyle = "rgba(255, 196, 120, " + (0.05 + 0.07 * sd).toFixed(2) + ")";
+    ctx.beginPath();
+    ctx.arc(0, 0, 8 + 26 * sd, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // concrete plinth the pole is bolted to
+    ctx.fillStyle = "#262c38";
+    ctx.fillRect(x - (2 + 3 * sd), y - (2 + 5 * sd), 4 + 6 * sd, 2 + 5 * sd);
     ctx.strokeStyle = "rgba(160, 175, 200, 0.6)";
     ctx.lineWidth = Math.max(1, 2.5 * sd);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x, topY);
-    ctx.lineTo(x + inward * armLen, topY);
+    ctx.lineTo(headX, topY);
     ctx.stroke();
     // lamp glow: faint halo + warm core, stronger when near
-    const headX = x + inward * armLen;
     ctx.fillStyle = "rgba(255, 196, 120, " + (0.09 * sd).toFixed(2) + ")";
     ctx.beginPath();
     ctx.arc(headX, topY, 3 + 10 * sd, 0, Math.PI * 2);
@@ -342,14 +461,25 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
     ctx.arc(headX, topY, 1.5 + 4 * sd, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // tree: trunk + layered dark canopy blobs offset by its seed
+    // tree: visible trunk with branches, tree pit, seeded canopy
     const trunkH = 12 + 78 * Math.pow(sd, 1.15);
     const r = 10 + 68 * Math.pow(sd, 1.15);
-    ctx.strokeStyle = "rgba(60, 48, 38, 0.9)";
-    ctx.lineWidth = Math.max(1, 3 * sd);
+    contactShadow(x, y, r * 0.85, 0.32);
+    // tree pit in the pavement
+    ctx.fillStyle = "#070907";
+    ctx.fillRect(x - (5 + 16 * sd), y - (1 + 3 * sd), 10 + 32 * sd, 2 + 6 * sd);
+    ctx.strokeStyle = "rgba(88, 68, 50, 0.95)";
+    ctx.lineWidth = Math.max(1, 4 * sd);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x, y - trunkH);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1, 2 * sd);
+    ctx.beginPath();
+    ctx.moveTo(x, y - trunkH * 0.75);
+    ctx.lineTo(x - r * 0.4, y - trunkH - r * 0.25);
+    ctx.moveTo(x, y - trunkH * 0.85);
+    ctx.lineTo(x + r * 0.38, y - trunkH - r * 0.15);
     ctx.stroke();
     // irregular canopy: seeded overlapping blobs of two dark greens,
     // instead of three symmetric lollipop circles
@@ -362,6 +492,56 @@ function drawRoadsideObject(ctx, g, h, obj, rel, sd) {
       ctx.arc(x + dx, y + dy, br, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+}
+
+// A street-front building set back from the pavement: flat facade
+// with cornice, seeded lit/unlit windows, a darker ground floor,
+// and a warm doorway. Seeded per building so it is stable per frame.
+function drawFrontageBuilding(ctx, x, y, sd, seed, fract) {
+  const bw = 26 + 150 * Math.pow(sd, 1.2);
+  const bh = 34 + 230 * Math.pow(sd, 1.25);
+  const bx = x - bw / 2;
+  const by = y - bh;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, 0.32);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+  ctx.beginPath();
+  ctx.arc(0, 0, bw * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tones = ["#141821", "#181419", "#12181b", "#1a1611"];
+  ctx.fillStyle = tones[Math.floor(fract(seed * 3.7) * tones.length)];
+  ctx.fillRect(bx, by, bw, bh);
+  // cornice highlight along the roof edge
+  ctx.fillStyle = "rgba(210, 215, 225, 0.18)";
+  ctx.fillRect(bx, by, bw, Math.max(1, 3 * sd));
+
+  const cols = 3;
+  const rows = Math.max(1, Math.min(5, Math.floor(bh / 34)));
+  const cellW = bw / cols;
+  const cellH = (bh * 0.72) / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const p = fract(seed * 12.9 + c * 7.3 + r * 13.7);
+      const wx = bx + cellW * c + cellW * 0.25;
+      const wy = by + bh * 0.08 + cellH * r + cellH * 0.2;
+      const ww = cellW * 0.5;
+      const wh = cellH * 0.55;
+      ctx.fillStyle = p > 0.5 ? "rgba(232, 190, 120, " + (0.35 + p * 0.45).toFixed(2) + ")" : "rgba(9, 13, 19, 0.85)";
+      ctx.fillRect(wx, wy, ww, wh);
+    }
+  }
+
+  // ground floor band + doorway
+  ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+  ctx.fillRect(bx, y - bh * 0.16, bw, bh * 0.16);
+  if (sd > 0.3) {
+    ctx.fillStyle = "rgba(232, 190, 120, 0.7)";
+    ctx.fillRect(bx + bw * 0.42, y - bh * 0.15, bw * 0.16, bh * 0.15);
   }
 }
 

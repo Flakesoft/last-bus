@@ -415,7 +415,7 @@ export function renderCockpit(ctx, cockpit) {
   const buttonsX = Math.min(w - 140, Math.max(brakeX + 50, w * 0.72));
   let pillY = bandY + 28;
   for (const btn of cockpit.buttons) {
-    roundRectPath(ctx, buttonsX, pillY, 124, 22, 11);
+    roundRectPath(ctx, buttonsX, pillY, 124, 22, 3);
     ctx.fillStyle = btn.pressed ? "rgba(203, 164, 102, 0.4)" : "rgba(255, 255, 255, 0.08)";
     ctx.fill();
     ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
